@@ -5,7 +5,7 @@ rem Olist lakehouse runner.  Usage: run_lakehouse.bat [stage ...]   (see :help)
 rem Only the listed stages run, always in pipeline order. No stage = all.
 rem Bronze source: Parquet landed by hosting_server Airflow in s3a://olist-lake/bronze (SOURCE_S3_* in infrastructure/.env).
 
-set "PIPELINE=infra ddl bronze silver-dimensions silver-facts gold clickhouse"
+set "PIPELINE=infra ddl bronze silver-dimensions silver-facts gold forecast clickhouse"
 rem Script folder: read %~dp0 before SHIFT (SHIFT also moves %0, after which %~dp0 is the current directory)
 set "Root=%~dp0"
 if "%Root:~-1%"=="\" set "Root=%Root:~0,-1%"
@@ -93,6 +93,7 @@ exit /b 0
 :spark
 echo === %~1 ===
 set "SparkArgs=--stage %~1 --layers-dir /opt/spark/layers --mode %Mode% --source-uri %SourceUri%"
+if /i "%~1"=="forecast" if not "%OLIST_FORECAST_MAX_ORIGIN%"=="" set "SparkArgs=!SparkArgs! --forecast-max-origin %OLIST_FORECAST_MAX_ORIGIN%"
 if not "%OLIST_BATCH_ID%"=="" set "SparkArgs=!SparkArgs! --batch-id %OLIST_BATCH_ID%"
 if not "%OLIST_START_DATE%"=="" set "SparkArgs=!SparkArgs! --start-date %OLIST_START_DATE%"
 if not "%OLIST_END_DATE%"=="" set "SparkArgs=!SparkArgs! --end-date %OLIST_END_DATE%"
@@ -153,15 +154,17 @@ echo   silver-dimensions   Spark Silver dimensions   ^(alias: silver-dims^)
 echo   silver-facts        Spark Silver facts
 echo   silver              silver-dimensions + silver-facts
 echo   gold                Spark Gold marts + Parquet export
-echo   clickhouse          Load Gold Parquet into ClickHouse
+echo   forecast            Build monthly forecasts and export Parquet
+echo   clickhouse          Load Gold and forecast Parquet into ClickHouse
 echo   all                 Same as no args
 echo.
 echo Environment: OLIST_SOURCE_URI, OLIST_BRONZE_MODE ^(overwrite^|append^), OLIST_BATCH_ID,
-echo              OLIST_START_DATE / OLIST_END_DATE ^(YYYY-MM-DD, filters Bronze ingest_date, needs OLIST_BRONZE_MODE=append^)
+echo              OLIST_START_DATE / OLIST_END_DATE ^(YYYY-MM-DD, filters Bronze ingest_date, needs OLIST_BRONZE_MODE=append^),
+echo              OLIST_FORECAST_MAX_ORIGIN ^(optional forecast cutoff; YYYY-MM-DD, month-end; default 2018-08-31^)
 echo.
 echo Examples:
 echo   run_lakehouse.bat
-echo   run_lakehouse.bat ddl gold clickhouse
+echo   run_lakehouse.bat ddl gold forecast clickhouse
 echo   run_lakehouse.bat bronze silver gold
 echo   run_lakehouse.bat clickhouse
 exit /b 0

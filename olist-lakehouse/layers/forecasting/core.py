@@ -60,7 +60,7 @@ def parse_month_end(value: str | date | datetime) -> date:
         try:
             parsed = date.fromisoformat(value)
         except (TypeError, ValueError) as exc:
-            raise ValueError("forecast_max_origin must be an ISO date such as 2018-08-31") from exc
+            raise ValueError("forecast_max_origin must be an ISO date in YYYY-MM-DD format") from exc
 
     if parsed.day != calendar.monthrange(parsed.year, parsed.month)[1]:
         raise ValueError("forecast_max_origin must be the last calendar day of a month")

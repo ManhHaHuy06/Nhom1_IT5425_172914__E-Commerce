@@ -19,7 +19,8 @@ Thiết kế này xuất phát từ những gì 7 trang báo cáo thực sự d�
    tự suy ra từ dữ liệu, cùng quy tắc với cột `dim_date[Report Key]` trong model: tháng báo cáo là tháng mới nhất có số đơn
    hợp lệ ≥ 10% tháng cao nhất; kỳ này là từ 01 tới tháng đó của năm mới nhất; cùng kỳ là các tháng đó của năm trước.
    Kỳ đã dùng được ghi vào `gold.report_period`.
-4. **Lớp vật lý gọn, lớp phục vụ khớp model.** Iceberg Gold có 8 bảng vật lý. ClickHouse tạo thêm **view** đặt tên đúng
+4. **Lớp vật lý gọn, lớp phục vụ khớp model.** Bộ mart phân tích Power BI có 8 bảng vật lý. Forecast ML là bảng thứ 9,
+   được build riêng sau Gold. ClickHouse tạo thêm **view** đặt tên đúng
    như bảng hiện có trong model Power BI (`order_summary`, `item_sales`, `item_flow`, `geo_customer`…). Vì vậy chỉ phải đổi
    nguồn (M query) trong Power BI; visual và DAX gần như giữ nguyên.
 5. **Khoá:** dùng khoá thay thế (surrogate key) `BIGINT` của Silver (`xxhash64`). Riêng `customer_key` = `xxhash64(customer_unique_id)`,
@@ -37,6 +38,7 @@ Thiết kế này xuất phát từ những gì 7 trang báo cáo thực sự d�
 | `dim_customer_profile` | 1 khách (`customer_unique_id`) | `customer_rfm.csv`, `first_order_repurchase.csv`, bảng tính DAX `cust_2nd_gap` | p1, p3, p5, p9 |
 | `fact_order_summary` | 1 đơn | `order_summary.csv`, `geo_customer.csv` | tất cả |
 | `fact_item_sales` | 1 dòng sản phẩm của đơn hợp lệ | `item_sales.csv`, `item_flow.csv`, `geo_seller.csv` | p1, p2, p6, p7, p9 |
+| `monthly_forecast` | 1 metric / origin tháng | forecast GMV và điểm review | p1 (forecast charts) |
 
 Giữ trong DAX: các cột tính của `dim_date` (`Report Key`, `Is Usable Month`, `Month Start`, `Month Label`…) và bảng tính
 `seller_review_bin` (chỉ là dãy bin, rẻ).
@@ -180,7 +182,7 @@ Phân vùng `months(purchase_date)`.
 
 ## 4. Lớp phục vụ ClickHouse (`olist_gold`)
 
-Bảng vật lý = 8 bảng ở §2. `load_gold.sql` nạp `INSERT … FROM s3(parquet)` vào bảng tạm `<t>__new`, rồi `EXCHANGE TABLES` sang bảng phục vụ khi cả 8 bảng nạp xong.
+Bộ mart phân tích gồm 8 bảng ở §2; `monthly_forecast` được thêm bởi stage riêng. `load_gold.sql` nạp 9 bảng vật lý từ Parquet vào bảng tạm `<t>__new`, rồi `EXCHANGE TABLES` sang bảng phục vụ sau khi load hoàn tất.
 View dưới đây đặt tên trùng bảng trong model Power BI:
 
 | View ClickHouse | Định nghĩa |
@@ -212,7 +214,7 @@ lặp theo từng dòng (TOPN, RANKX, ADDCOLUMNS). Mỗi bảng chỉ đổi bư
 
 | File | Thay đổi |
 |---|---|
-| `layers/gold/create_gold_tables.sql` | DDL 8 bảng ở §3 |
+| `layers/gold/create_gold_tables.sql` | DDL 8 mart phân tích ở §3 và `monthly_forecast` |
 | `layers/gold/config.py` (mới) | ngưỡng: 10% tháng báo cáo, 0,5% tỷ trọng ngành, top 8 / top 12, 30 đơn/người bán, cửa sổ tháng 6–8, 90 ngày mua lại, 100 đơn ma trận bang, mốc của mọi band |
 | `layers/gold/seeds/state_population.csv` (mới) | 27 bang + dân số 2018 (lấy từ `POP_2018_M` trong `build_data.py`) |
 | `layers/gold/build_marts.py` | viết lại: `report_period` → `fact_order_summary` → `fact_item_sales` → `dim_date`, `dim_state`, `dim_category`, `dim_seller`, `dim_customer_profile` → export Parquet |

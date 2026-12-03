@@ -93,7 +93,7 @@ Power BI dùng bộ lọc khoảng tháng hiện có để chọn tháng mốc; 
 
 Hai chế độ cần phân biệt:
 
-- **Demo lịch sử:** có thể tính forecast cho từng origin hợp lệ trong dữ liệu, không chỉ riêng tháng 4/2018. Ví dụ origin Feb → target Mar; origin Mar → target Apr. Với `forecast_max_origin=2018-08-31`, tập demo có thể tạo target đến Sep 2018.
+- **Demo lịch sử:** có thể tính forecast cho từng origin hợp lệ trong dữ liệu, không chỉ riêng tháng 4/2018. Ví dụ origin Feb → target Mar; origin Mar → target Apr. Forecast được tạo đến tháng sau origin cuối cùng đã chọn.
 - **Rolling về sau:** khi có dữ liệu Gold của một tháng mới đã hoàn tất, tháng đó trở thành origin mới và hệ thống tạo forecast cho tháng kế tiếp. Trong MVP việc này được chạy thủ công, chưa tự động hóa.
 - Mỗi lần chỉ dự báo **một tháng kế tiếp** từ origin đó; muốn dự báo tháng xa hơn cần dữ liệu mới để dịch origin, không dự báo nhiều tháng lặp tiếp từ cùng một cutoff.
 
@@ -157,12 +157,12 @@ Không cần service mới, Airflow DAG, secrets hay package ngoài nếu dùng 
 ## Chạy lại an toàn
 
 - MVP tính lại toàn bộ origin lịch sử hợp lệ đến `forecast_max_origin`; ghi đè Iceberg/Parquet và thay thế bảng đang phục vụ sau khi ClickHouse load thành công. Không ghi nối thêm mỗi lần chạy, tránh trùng origin.
-- Tham số max origin phải tường minh, ví dụ `2018-08-31`, và riêng cho forecast. Đề xuất `OLIST_FORECAST_MAX_ORIGIN` truyền thành `--forecast-max-origin`; không dùng chung `--mode` hiện tại vốn dành cho Bronze `overwrite|append`.
-- Stage phải trả lỗi nếu thiếu Gold đầu vào, cutoff không hợp lệ hoặc output rỗng; ghi log số origin/dòng output.
+- Cutoff forecast độc lập với `--mode` hiện tại vốn dành cho Bronze `overwrite|append`.
+- Stage phải trả lỗi nếu thiếu Gold đầu vào, cutoff được chỉ định không hợp lệ hoặc output rỗng; ghi log số origin/dòng output.
 - ClickHouse staging table được nạp trước; chỉ `EXCHANGE` sau khi load hoàn tất. Chạy riêng `clickhouse` chỉ khi chủ ý nạp lại export hiện tại, vì Parquet có thể đã cũ.
 - Hợp đồng cột phải khớp thứ tự giữa Iceberg DDL, Parquet và ClickHouse do load dùng `SELECT *`.
 
-Lần triển khai đầu sau khi thêm DDL: `run_lakehouse.bat ddl gold forecast clickhouse`. Các lần tạo lại demo: `run_lakehouse.bat gold forecast clickhouse`. Ví dụ cấu hình lịch sử: đặt `OLIST_FORECAST_MAX_ORIGIN=2018-08-31`; runner chỉ truyền tham số này cho stage `forecast`.
+Lần triển khai đầu sau khi thêm DDL: `run_lakehouse.bat ddl gold forecast clickhouse`. Các lần tạo lại demo: `run_lakehouse.bat gold forecast clickhouse`.
 
 ## Kiểm tra vận hành
 
@@ -198,7 +198,9 @@ Gộp `fact_order_summary` theo tháng mua hàng:
 2. Walk-forward backtest và kiểm tra tự động cho định nghĩa KPI, cutoff/feature leakage, giới hạn giá trị và grain output. Bàn giao kết luận model được chọn cùng `model_name`/`model_version` và các giả định còn lại.
 3. Nền tảng dữ liệu & vận hành tích hợp module vào stage, ghi DataFrame đó vào Iceberg/Parquet và nạp ClickHouse. Nhóm Dữ liệu & ML chịu trách nhiệm nội dung/giá trị forecast; nhóm nền tảng chịu trách nhiệm chạy và phát hành ổn định.
 
-Phần Data/ML được triển khai tại `layers/forecasting/core.py` (logic độc lập Spark, có thể kiểm thử cục bộ) và `layers/forecasting/forecast.py` (đọc Gold/Silver, dựng as-of review và trả Spark DataFrame). Hàm tích hợp là `build_monthly_forecast(spark, forecast_max_origin)`; tham số bắt buộc phải là ngày cuối tháng. Module chưa thêm stage, DDL, export hay ClickHouse load.
+Phần Data/ML được triển khai tại `layers/forecasting/core.py` (logic độc lập Spark, có thể kiểm thử cục bộ) và `layers/forecasting/forecast.py` (đọc Gold/Silver, dựng as-of review và trả Spark DataFrame). Nền tảng tích hợp stage `forecast` trong `olist_pipeline.py`: kiểm tra cutoff, ghi đè Iceberg `iceberg.gold.monthly_forecast`, rồi export Parquet vào `s3a://lakehouse/exports/gold/monthly_forecast/`. DDL, ClickHouse staging/serving, load/swap và runner đã được nối theo thứ tự `gold → forecast → clickhouse`. Cột ở Iceberg, Parquet và ClickHouse phải cùng thứ tự vì ClickHouse nạp bằng `SELECT *`.
+
+Không cần cấu hình cutoff để chạy theo mặc định. Cách đổi origin được hướng dẫn trong [README](../README.md). Cutoff sai định dạng, muộn hơn tháng mua hàng mới nhất trong Gold, hoặc bảng đầu vào/output rỗng sẽ làm stage dừng với lỗi thay vì phát hành dữ liệu thiếu.
 
 ## Mô hình MVP
 
