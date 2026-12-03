@@ -198,12 +198,17 @@ Gộp `fact_order_summary` theo tháng mua hàng:
 2. Walk-forward backtest và kiểm tra tự động cho định nghĩa KPI, cutoff/feature leakage, giới hạn giá trị và grain output. Bàn giao kết luận model được chọn cùng `model_name`/`model_version` và các giả định còn lại.
 3. Nền tảng dữ liệu & vận hành tích hợp module vào stage, ghi DataFrame đó vào Iceberg/Parquet và nạp ClickHouse. Nhóm Dữ liệu & ML chịu trách nhiệm nội dung/giá trị forecast; nhóm nền tảng chịu trách nhiệm chạy và phát hành ổn định.
 
+Phần Data/ML được triển khai tại `layers/forecasting/core.py` (logic độc lập Spark, có thể kiểm thử cục bộ) và `layers/forecasting/forecast.py` (đọc Gold/Silver, dựng as-of review và trả Spark DataFrame). Hàm tích hợp là `build_monthly_forecast(spark, forecast_max_origin)`; tham số bắt buộc phải là ngày cuối tháng. Module chưa thêm stage, DDL, export hay ClickHouse load.
+
 ## Mô hình MVP
 
 - **GMV:** fit Ridge riêng cho số đơn hợp lệ và AOV; mỗi mô hình nhận giá trị của chuỗi tương ứng trong ba tháng liền trước target (origin và hai tháng trước origin), cùng `time_index`. Dùng trực tiếp ba giá trị tháng thay vì thêm trung bình trượt 3 tháng, để cách mô tả input rõ ràng và không lặp lại thông tin đã có trong ba giá trị đó. Chặn dự báo từng phần ở 0 trở lên rồi nhân để ra GMV.
 - **Review:** SMA-3 trên tối đa ba điểm tháng as-of kết thúc ở origin; mỗi tháng có điểm ngang trọng số. Coverage chỉ là diagnostic, không dùng làm trọng số.
 - GMV Ridge chỉ phát hành khi có ít nhất 6 tháng lịch sử dùng để train. Review SMA-3 cần ít nhất một tháng có điểm trong cửa sổ ba tháng; nếu không thì không tạo forecast review.
-- Dùng `model_name` ổn định, ví dụ `gmv_ridge_count_aov` và `review_sma3_asof`; tăng `model_version` khi đổi logic. MVP lưu kết quả và metadata, không lưu model artifact hay dùng registry.
+- Ridge dùng `alpha=1`, chọn từ validation của thí nghiệm; chuẩn hóa feature theo tập train của từng lần fit. Đây là tham số MVP tạm thời vì Ridge không thắng baseline trên holdout. Tạo chuỗi liên tục theo tháng; tháng không có đơn hợp lệ có GMV/count bằng 0, AOV lag dùng giá trị gần nhất đã quan sát.
+- Dùng `model_name` ổn định `gmv_ridge_count_aov` và `review_sma3_asof`, phiên bản `1.0`; tăng `model_version` khi đổi logic. MVP lưu kết quả và metadata, không lưu model artifact hay dùng registry. Validation metrics của mỗi origin chỉ tổng hợp các fold có target không muộn hơn origin; các fold này là chỉ số tham khảo, không phải đánh giá độc lập sau khi tham số đã được chọn.
+
+Kiểm thử core bằng lệnh `python -m unittest discover -s olist-lakehouse\tests -p test_forecasting_core.py -v` từ repository root. Các test bao phủ Ridge, hợp đồng hai metric/target kế tiếp, SMA-3 và bất biến dự báo origin khi dữ liệu tháng sau thay đổi.
 
 ## Thử nghiệm và đối chứng (Dữ liệu & ML)
 
@@ -218,14 +223,11 @@ Gộp `fact_order_summary` theo tháng mua hàng:
 
 ## Kiểm thử logic
 
-Repository chưa có automated test suite. Thêm test nhỏ (đề xuất `olist-lakehouse/tests/test_forecast.py`) cho:
+Đã thêm `olist-lakehouse/tests/test_forecasting_core.py`. Core tests kiểm tra Ridge chuẩn hóa, tháng cutoff, SMA-3 khi đủ/thiếu review, giới hạn giá trị, đúng hai metric cho mỗi origin, target là tháng kế tiếp, metadata validation và việc thay đổi dữ liệu sau origin không làm đổi forecast/metrics của origin đó.
 
-- Monthly aggregation khớp định nghĩa KPI.
-- Review as-of chỉ nhận review có `review_creation_date <= cutoff`; SMA-3 chỉ dùng tối đa ba tháng kết thúc ở origin, bỏ qua tháng chưa có điểm và không tạo giá trị giả nếu cả cửa sổ trống.
-- Lag/features không lấy target hoặc dữ liệu sau origin.
-- Lựa chọn model/parameter không nhìn folds tương lai.
-- GMV không âm; review thuộc `[1,5]`.
-- Mỗi origin có đúng hai metric và target đúng tháng kế tiếp.
+Chạy từ repository root: `python -m unittest discover -s olist-lakehouse\tests -p test_forecasting_core.py -v`.
+
+Spark adapter đã chạy trên Spark 3.5.3 và Iceberg với fixture lấy mẫu từ CSV Olist trong repo: 530 đơn và 522 review, tối đa 25 đơn mỗi tháng trong giai đoạn 2016-09 đến 2018-08. Mẫu được dựng theo các bộ lọc timeline Silver và quy tắc GMV/valid của Gold. Adapter tạo 30 dòng cho 15 origin; forecast review của origin 2018-07 khớp phép tính as-of độc lập (4,25), không dùng review tạo sau cutoff. Các dòng fixture đã được xóa và truy vấn xác nhận không còn dòng mang prefix kiểm thử. Đây chưa phải kiểm thử toàn bộ 98 nghìn đơn hay toàn pipeline Bronze → Silver → Gold; cần chạy lại trên bảng Gold/Silver đầy đủ trước khi phát hành.
 
 # Phụ lục C — Power BI
 
