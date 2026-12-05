@@ -8,13 +8,14 @@ Hệ thống nhận dữ liệu Olist mà `hosting_server` (OLTP giả lập →
 
 ## 2. Pipeline
 
-Quy trình dữ liệu được thực thi tuần tự qua 4 giai đoạn:
+Quy trình dữ liệu được thực thi tuần tự qua các giai đoạn:
 
 ```mermaid
 flowchart LR
     A["1. hosting_server<br/>OLTP MySQL + Simulator<br/>Airflow → MinIO olist-lake (Parquet)"] --> B["2. Hạ tầng Lakehouse<br/>(MinIO, Iceberg, Spark, Trino, ClickHouse)"]
     B --> D["3. Spark Medallion<br/>(Bronze → Silver → Gold)"]
-    D --> E["4. ClickHouse Serving<br/>"]
+    D --> F["4. Forecast tháng<br/>(GMV + điểm review)"]
+    F --> E["5. ClickHouse Serving"]
 ```
 
 1. **Nguồn `hosting_server`** (thư mục `../hosting_server`, chạy trước): Simulator ghi đơn hàng vào OLTP MySQL. Airflow DAG `ingest_oltp_to_landing` (15 phút) và `ingest_reference_snapshot` (hằng ngày) ghi Parquet vào MinIO riêng của nó, bucket `olist-lake/landing/` (Landing Zone).
@@ -23,7 +24,8 @@ flowchart LR
    - **Bronze** (`iceberg.bronze.*`): Đọc Parquet từ Landing Zone ở chế độ **append-only** (chống trùng theo `source_file`), đưa về STRING, giữ hết lịch sử phiên bản và mọi `snapshot_date` tham chiếu (`source_updated_at`).
    - **Silver** (`iceberg.silver.*` + `iceberg.quarantine.silver_rejected_records`): Làm sạch, ép kiểu, khử trùng lặp theo mô hình **3NF thực thể** (9 bảng dùng natural key, không surrogate key, không tổng hợp); các dòng vi phạm `A1-A6` / orphan / null PK được ghi vào bảng Quarantine.
    - **Gold**: Xây dựng Kimball Star Schema / Data Marts theo 2 nhánh độc lập: `iceberg.gold.*` (8 mart Market cho Power BI/EDA) và `iceberg.gold_seller.*` (27 mart Seller cho Streamlit) kèm export Parquet.
-4. **Nạp dữ liệu vào ClickHouse**: Nạp qua bảng tạm `*__new` và hoán đổi nguyên tử `EXCHANGE TABLES` cho cả `olist_gold` và `olist_gold_seller`.
+4. **Forecast** (chạy tay, không nằm trong DAG): Đọc Gold `fact_order_summary` và Silver `order_reviews`, tạo dự báo GMV và điểm review của tháng kế tiếp cho từng origin đến cutoff; ghi `iceberg.gold.monthly_forecast` và xuất Parquet. Thiết kế: [docs/ML_FORECASTING_DESIGN.md](docs/ML_FORECASTING_DESIGN.md).
+5. **Nạp dữ liệu vào ClickHouse**: Nạp qua bảng tạm `*__new` và hoán đổi nguyên tử `EXCHANGE TABLES` cho cả `olist_gold` và `olist_gold_seller`.
 
 ### Nguồn Landing Zone
 
@@ -67,7 +69,8 @@ minio/
     │   ├── fact_item_sales/                  # 1 dòng / sản phẩm của đơn hợp lệ (phân vùng tháng)
     │   ├── dim_date/ dim_state/ dim_category/ dim_seller/
     │   ├── dim_customer_profile/             # RFM, khoảng cách tới đơn 2, mua lại 90 ngày
-    │   └── report_period/                    # kỳ báo cáo tự suy ra + ngưỡng các ma trận
+    │   ├── report_period/                    # kỳ báo cáo tự suy ra + ngưỡng các ma trận
+    │   └── monthly_forecast/                 # dự báo GMV và điểm review theo origin tháng
     ├── gold_seller/                      # Tầng Iceberg Gold Seller (27 mart cho serving/seller-dashboard)
     └── exports/                          # Bản xuất dữ liệu Parquet phục vụ ClickHouse
         ├── gold/<bảng>/                      # Nạp sang ClickHouse olist_gold.*
@@ -83,7 +86,7 @@ cd olist-lakehouse
 .\run_lakehouse.bat
 ```
 
-Không truyền stage nào = chạy **toàn bộ** pipeline: `infra ddl bronze silver gold clickhouse`. Lần đầu có thể lâu vì cần tải/build image. Script dừng khi một bước lỗi.
+Không truyền stage nào = chạy **toàn bộ** pipeline: `infra ddl bronze silver gold clickhouse-market clickhouse-seller forecast clickhouse-forecast`. Forecast chạy sau cùng nên lỗi forecast không chặn việc nạp Market/Seller. Forecast mặc định đến origin tháng 8/2018, tức dự báo tháng 9/2018. Mốc này khớp dữ liệu hiện có: tháng 8 là tháng báo cáo gần nhất theo quy tắc Gold, còn tháng 9 chỉ có một đơn hợp lệ. Chỉ cần đổi cutoff nếu muốn chạy tới origin khác. Lần đầu có thể lâu vì cần tải/build image. Script dừng khi một bước lỗi.
 
 Trước khi chạy:
 
@@ -113,18 +116,21 @@ Chỉ liệt kê các stage cần chạy. Stage **không** liệt kê sẽ **kh�
 | `gold` | Alias: `gold-market` + `gold-seller` |
 | `clickhouse-market` | Nạp Parquet Gold Market vào ClickHouse (`olist_gold`) |
 | `clickhouse-seller` | Nạp Parquet Gold Seller vào ClickHouse (`olist_gold_seller`) |
-| `clickhouse` | Alias: `clickhouse-market` + `clickhouse-seller` |
+| `forecast` | Spark: dự báo tháng, ghi `iceberg.gold.monthly_forecast` + export Parquet (chạy tay, không có trong DAG) |
+| `clickhouse-forecast` | Nạp Parquet forecast vào ClickHouse (`olist_gold.monthly_forecast`); không có trong DAG |
+| `clickhouse` | Alias: `clickhouse-market` + `clickhouse-seller` + `clickhouse-forecast` |
 | `all` | Giống không truyền arg (full pipeline) |
 
 Biến môi trường tuỳ chọn: `OLIST_SOURCE_URI` (mặc định `s3a://olist-lake/landing`), `OLIST_BRONZE_MODE` (`append` | `overwrite`, mặc định `append`),
-`OLIST_BATCH_ID`, `OLIST_START_DATE` / `OLIST_END_DATE` (lọc `ingest_date` của Bronze, bắt buộc kèm `OLIST_BRONZE_MODE=append`).
+`OLIST_BATCH_ID`, `OLIST_START_DATE` / `OLIST_END_DATE` (lọc `ingest_date` của Bronze, bắt buộc kèm `OLIST_BRONZE_MODE=append`). Đổi cutoff forecast bằng `OLIST_FORECAST_MAX_ORIGIN`
+(ví dụ `$env:OLIST_FORECAST_MAX_ORIGIN = '2018-08-31'` trong PowerShell); ngày phải là ngày cuối tháng và Gold phải có dữ liệu đến tháng đó.
 
 ### Ví dụ thường dùng
 
 Sau lần đầu, containers đã chạy, refresh Spark + ClickHouse:
 
 ```powershell
-.\run_lakehouse.bat ddl bronze silver gold clickhouse
+.\run_lakehouse.bat ddl bronze silver gold forecast clickhouse
 ```
 
 Chỉ đến hết Silver (không Gold / ClickHouse):
@@ -136,10 +142,16 @@ Chỉ đến hết Silver (không Gold / ClickHouse):
 Sau khi sửa schema / logic Gold (Silver đã sẵn sàng):
 
 ```powershell
-.\run_lakehouse.bat ddl gold clickhouse
+.\run_lakehouse.bat ddl gold forecast clickhouse
 ```
 
-Chỉ nạp lại ClickHouse từ Parquet đã export:
+Chỉ cập nhật forecast và nạp vào ClickHouse (Gold/ Silver đã sẵn sàng):
+
+```powershell
+.\run_lakehouse.bat forecast clickhouse-forecast
+```
+
+Chỉ nạp lại ClickHouse từ Parquet Gold/forecast đã export:
 
 ```powershell
 .\run_lakehouse.bat clickhouse
@@ -149,18 +161,21 @@ Chỉ nạp lại ClickHouse từ Parquet đã export:
 
 Chỉnh sửa tại:
 
-- `layers/gold/market/create_gold_tables.sql`, `layers/gold/seller/create_gold_tables.sql` — DDL Iceberg Gold (Market, Seller)
+- `layers/gold/market/create_gold_tables.sql`, `layers/gold/seller/create_gold_tables.sql` — DDL Iceberg Gold (Market, Seller); Market gồm `monthly_forecast`
 - `layers/gold/market/build_marts.py`, `layers/gold/seller/build_marts.py` — logic mart + export Parquet
+- `layers/forecasting/core.py`, `layers/forecasting/forecast.py` — logic dự báo thuần Python và adapter Spark đọc Gold/Silver theo cutoff tháng
+- `olist_pipeline.py` — stage `forecast`: ghi đè Iceberg `gold.monthly_forecast` rồi xuất Parquet
 - `layers/clickhouse/market/init_market.sql`, `layers/clickhouse/seller/init_seller.sql` — schema ClickHouse: bảng tạm `<t>__new`, bảng phục vụ (tạo nếu chưa có) và view
 - `layers/clickhouse/market/load_market.sql` (8 bảng), `layers/clickhouse/seller/load_seller.sql` (27 bảng) — nạp Parquet từ MinIO vào ClickHouse, mỗi bảng qua `<t>__new` rồi `EXCHANGE TABLES`
+- `layers/clickhouse/forecast/init_forecast.sql`, `load_forecast.sql` — nhánh ClickHouse riêng cho `monthly_forecast`, chạy tay; DAG `etl_lakehouse_medallion` không nạp bảng này vì không chạy stage `forecast`
 
-Sau đó, với infra đang chạy và Silver đã có dữ liệu:
+Sau đó, với infra đang chạy và Gold/Silver đã có dữ liệu:
 
 ```powershell
-.\run_lakehouse.bat ddl gold clickhouse
+.\run_lakehouse.bat ddl gold forecast clickhouse
 ```
 
-Thứ tự bắt buộc: **DDL → Gold → ClickHouse**. Nếu chỉ chạy `clickhouse` mà chưa chạy `gold`, ClickHouse sẽ đọc lại Parquet cũ.
+Thứ tự bắt buộc: **DDL → Gold → forecast → ClickHouse**. Nếu chỉ chạy `clickhouse` mà chưa chạy `gold`/`forecast`, ClickHouse sẽ đọc lại các Parquet cũ đã export. Bảng `monthly_forecast` dùng cùng hợp đồng thứ tự cột qua Iceberg → Parquet → ClickHouse.
 
 Đổi kiểu cột không cần làm gì thêm: `EXCHANGE TABLES` trong `load_market.sql` / `load_seller.sql` đưa schema mới sang bảng phục vụ.
 Nếu view dùng một cột mới thêm, `init_market.sql` / `init_seller.sql` sẽ lỗi vì bảng phục vụ còn schema cũ: chạy `DROP TABLE olist_gold.<t>` một lần rồi chạy lại `clickhouse`.
