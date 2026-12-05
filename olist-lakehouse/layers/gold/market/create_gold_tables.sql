@@ -1,5 +1,5 @@
 -- GOLD LAYER DDL - marts phục vụ dashboard Power BI (xem docs/GOLD_DESIGN.md).
--- Thứ tự cột ở đây là "hợp đồng": build_marts.py ép kiểu/thứ tự theo schema bảng, Parquet export giữ nguyên thứ tự,
+-- Thứ tự cột ở đây là "hợp đồng": Gold/forecast stages ghi theo schema bảng, Parquet export giữ nguyên thứ tự,
 -- và layers/clickhouse/init_gold.sql phải khai báo cùng thứ tự (INSERT ... SELECT * FROM s3() map theo vị trí).
 
 CREATE NAMESPACE IF NOT EXISTS iceberg.gold;
@@ -186,5 +186,29 @@ CREATE TABLE IF NOT EXISTS iceberg.gold.dim_customer_profile (
     first_score_label           STRING,
     repurchase_90d              INT,
     repurchase_observable       INT
+) USING iceberg
+TBLPROPERTIES ('write.format.default' = 'parquet');
+
+CREATE TABLE IF NOT EXISTS iceberg.gold.monthly_forecast (
+    origin_month                DATE,
+    cutoff_date                 DATE,
+    target_month                DATE,
+    metric                      STRING,
+    forecast_value              DOUBLE,
+    model_name                  STRING,
+    model_version               STRING,
+    training_start              DATE,
+    training_end                DATE,
+    validation_mae              DOUBLE,
+    validation_rmse             DOUBLE,
+    validation_month_count      INT,
+    generated_at                TIMESTAMP,
+    explanation_text            STRING,
+    driver_1_name               STRING,
+    driver_1_value              DOUBLE,
+    driver_1_contribution       DOUBLE,
+    driver_2_name               STRING,
+    driver_2_value              DOUBLE,
+    driver_2_contribution       DOUBLE
 ) USING iceberg
 TBLPROPERTIES ('write.format.default' = 'parquet');
