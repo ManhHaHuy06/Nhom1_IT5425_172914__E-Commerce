@@ -46,7 +46,7 @@ class ForecastSchemaContractTests(unittest.TestCase):
             r"CREATE TABLE IF NOT EXISTS iceberg\.gold\.monthly_forecast\s*\((.*?)\) USING iceberg",
         )
         clickhouse_columns = sql_columns(
-            ROOT / "layers" / "clickhouse" / "market" / "init_market.sql",
+            ROOT / "layers" / "clickhouse" / "forecast" / "init_forecast.sql",
             r"CREATE OR REPLACE TABLE olist_gold\.monthly_forecast__new\s*\((.*?)\) ENGINE",
         )
 
@@ -62,6 +62,12 @@ class ForecastSchemaContractTests(unittest.TestCase):
 
         self.assertTrue(read_tables)
         self.assertEqual(set(), read_tables - created)
+
+    def test_scheduled_clickhouse_branches_never_load_forecast(self):
+        # The hourly DAG loads market and seller; the forecast is a manual stage, so its Parquet may not exist.
+        for path in (ROOT / "layers" / "clickhouse").glob("*/*.sql"):
+            if path.parent.name != "forecast":
+                self.assertNotIn("monthly_forecast", path.read_text(encoding="utf-8"), path)
 
 
 if __name__ == "__main__":

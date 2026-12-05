@@ -151,7 +151,7 @@ Không cần service mới, Airflow DAG, secrets hay package ngoài nếu dùng 
 2. Thêm DDL forecast trong `layers/gold/market/create_gold_tables.sql`.
 3. Thêm stage `forecast` vào [`olist_pipeline.py`](../olist_pipeline.py), chạy sau `gold`.
 4. Export Parquet vào `s3a://lakehouse/exports/gold/monthly_forecast/`.
-5. Thêm bảng staging/serving vào [`init_market.sql`](../layers/clickhouse/market/init_market.sql), rồi thêm load và swap vào [`load_market.sql`](../layers/clickhouse/market/load_market.sql).
+5. Thêm nhánh ClickHouse riêng: staging/serving trong [`init_forecast.sql`](../layers/clickhouse/forecast/init_forecast.sql), load và swap trong [`load_forecast.sql`](../layers/clickhouse/forecast/load_forecast.sql), chạy bằng stage `clickhouse-forecast`. Không gộp vào nhánh `market`, vì DAG `etl_lakehouse_medallion` nạp `market` mỗi giờ mà không chạy `forecast`, nên Parquet forecast có thể chưa tồn tại.
 6. Thêm stage vào thứ tự [`run_lakehouse.bat`](../run_lakehouse.bat) và cập nhật README/lệnh chạy.
 
 ## Chạy lại an toàn
@@ -198,7 +198,7 @@ Gộp `fact_order_summary` theo tháng mua hàng:
 2. Walk-forward backtest và kiểm tra tự động cho định nghĩa KPI, cutoff/feature leakage, giới hạn giá trị và grain output. Bàn giao kết luận model được chọn cùng `model_name`/`model_version` và các giả định còn lại.
 3. Nền tảng dữ liệu & vận hành tích hợp module vào stage, ghi DataFrame đó vào Iceberg/Parquet và nạp ClickHouse. Nhóm Dữ liệu & ML chịu trách nhiệm nội dung/giá trị forecast; nhóm nền tảng chịu trách nhiệm chạy và phát hành ổn định.
 
-Phần Data/ML được triển khai tại `layers/forecasting/core.py` (logic độc lập Spark, có thể kiểm thử cục bộ) và `layers/forecasting/forecast.py` (đọc Gold/Silver, dựng as-of review và trả Spark DataFrame). Nền tảng tích hợp stage `forecast` trong `olist_pipeline.py`: kiểm tra cutoff, ghi đè Iceberg `iceberg.gold.monthly_forecast`, rồi export Parquet vào `s3a://lakehouse/exports/gold/monthly_forecast/`. DDL, ClickHouse staging/serving, load/swap và runner đã được nối theo thứ tự `gold → forecast → clickhouse`. Cột ở Iceberg, Parquet và ClickHouse phải cùng thứ tự vì ClickHouse nạp bằng `SELECT *`.
+Phần Data/ML được triển khai tại `layers/forecasting/core.py` (logic độc lập Spark, có thể kiểm thử cục bộ) và `layers/forecasting/forecast.py` (đọc Gold/Silver, dựng as-of review và trả Spark DataFrame). Nền tảng tích hợp stage `forecast` trong `olist_pipeline.py`: kiểm tra cutoff, ghi đè Iceberg `iceberg.gold.monthly_forecast`, rồi export Parquet vào `s3a://lakehouse/exports/gold/monthly_forecast/`. DDL, ClickHouse staging/serving, load/swap và runner đã được nối theo thứ tự `gold → clickhouse-market/seller → forecast → clickhouse-forecast`, nên lỗi forecast không chặn việc nạp Market/Seller. Cột ở Iceberg, Parquet và ClickHouse phải cùng thứ tự vì ClickHouse nạp bằng `SELECT *`.
 
 Không cần cấu hình cutoff để chạy theo mặc định. Cách đổi origin được hướng dẫn trong [README](../README.md). Cutoff sai định dạng, muộn hơn tháng mua hàng mới nhất trong Gold, hoặc bảng đầu vào/output rỗng sẽ làm stage dừng với lỗi thay vì phát hành dữ liệu thiếu.
 
@@ -261,6 +261,6 @@ Spark adapter đã chạy trên Spark 3.5.3 và Iceberg với fixture lấy mẫ
 
 - [Gold mart design](./GOLD_DESIGN.md)
 - [Gold transformations](../layers/gold/market/build_marts.py), [Silver transactions](../layers/silver/transactions.py)
-- [ClickHouse schema](../layers/clickhouse/market/init_market.sql), [ClickHouse load](../layers/clickhouse/market/load_market.sql)
+- [ClickHouse schema](../layers/clickhouse/forecast/init_forecast.sql), [ClickHouse load](../layers/clickhouse/forecast/load_forecast.sql)
 - [Pipeline entrypoint](../olist_pipeline.py), [Lakehouse runner](../run_lakehouse.bat)
 - [Power BI order summary model](../../serving/olist-eda/powerbi/Olist%20Market%20Analysis.SemanticModel/definition/tables/order_summary.tmdl)

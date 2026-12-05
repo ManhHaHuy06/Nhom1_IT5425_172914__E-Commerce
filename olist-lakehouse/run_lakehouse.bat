@@ -5,7 +5,7 @@ rem Olist lakehouse runner.  Usage: run_lakehouse.bat [stage ...]   (see :help)
 rem Only the listed stages run, always in pipeline order. No stage = all.
 rem Bronze source: Parquet landed by hosting_server Airflow in s3a://olist-lake/landing (SOURCE_S3_* in infrastructure/.env).
 
-set "PIPELINE=infra ddl bronze silver-entities silver-transactions gold-market gold-seller forecast clickhouse-market clickhouse-seller"
+set "PIPELINE=infra ddl bronze silver-entities silver-transactions gold-market gold-seller clickhouse-market clickhouse-seller forecast clickhouse-forecast"
 rem Script folder: read %~dp0 before SHIFT (SHIFT also moves %0, after which %~dp0 is the current directory)
 set "Root=%~dp0"
 if "%Root:~-1%"=="\" set "Root=%Root:~0,-1%"
@@ -36,6 +36,7 @@ if /i "!Arg!"=="gold" (
 if /i "!Arg!"=="clickhouse" (
     set "Run_clickhouse-market=1"
     set "Run_clickhouse-seller=1"
+    set "Run_clickhouse-forecast=1"
     goto next_arg
 )
 set "Known=0"
@@ -67,6 +68,8 @@ for %%S in (%PIPELINE%) do if defined Run_%%S (
         call :clickhouse market
     ) else if "%%S"=="clickhouse-seller" (
         call :clickhouse seller
+    ) else if "%%S"=="clickhouse-forecast" (
+        call :clickhouse forecast
     ) else (
         call :spark %%S
     )
@@ -169,7 +172,8 @@ echo   gold                 gold-market + gold-seller
 echo   forecast             Spark monthly GMV + review forecast + Parquet export (iceberg.gold.monthly_forecast)
 echo   clickhouse-market    Load Gold Market into ClickHouse (olist_gold)
 echo   clickhouse-seller    Load Gold Seller into ClickHouse (olist_gold_seller)
-echo   clickhouse           clickhouse-market + clickhouse-seller
+echo   clickhouse-forecast  Load forecast Parquet into ClickHouse (olist_gold.monthly_forecast)
+echo   clickhouse           clickhouse-market + clickhouse-seller + clickhouse-forecast
 echo   all                  Same as no args
 echo.
 echo Environment: OLIST_SOURCE_URI, OLIST_BRONZE_MODE ^(append^|overwrite^), OLIST_BATCH_ID,

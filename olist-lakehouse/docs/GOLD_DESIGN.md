@@ -182,7 +182,7 @@ Phân vùng `months(purchase_date)`.
 
 ## 4. Lớp phục vụ ClickHouse (`olist_gold`)
 
-Bộ mart phân tích gồm 8 bảng ở §2; `monthly_forecast` được thêm bởi stage riêng. `load_gold.sql` nạp 9 bảng vật lý từ Parquet vào bảng tạm `<t>__new`, rồi `EXCHANGE TABLES` sang bảng phục vụ sau khi load hoàn tất.
+Bộ mart phân tích gồm 8 bảng ở §2. `load_market.sql` nạp 8 bảng vật lý từ Parquet vào bảng tạm `<t>__new`, rồi `EXCHANGE TABLES` sang bảng phục vụ sau khi load hoàn tất. `monthly_forecast` được build bởi stage riêng `forecast` và nạp bằng nhánh ClickHouse riêng `layers/clickhouse/forecast/`.
 View dưới đây đặt tên trùng bảng trong model Power BI:
 
 | View ClickHouse | Định nghĩa |

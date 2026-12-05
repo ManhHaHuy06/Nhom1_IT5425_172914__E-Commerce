@@ -86,7 +86,7 @@ cd olist-lakehouse
 .\run_lakehouse.bat
 ```
 
-Không truyền stage nào = chạy **toàn bộ** pipeline: `infra ddl bronze silver gold forecast clickhouse`. Forecast mặc định đến origin tháng 8/2018, tức dự báo tháng 9/2018. Mốc này khớp dữ liệu hiện có: tháng 8 là tháng báo cáo gần nhất theo quy tắc Gold, còn tháng 9 chỉ có một đơn hợp lệ. Chỉ cần đổi cutoff nếu muốn chạy tới origin khác. Lần đầu có thể lâu vì cần tải/build image. Script dừng khi một bước lỗi.
+Không truyền stage nào = chạy **toàn bộ** pipeline: `infra ddl bronze silver gold clickhouse-market clickhouse-seller forecast clickhouse-forecast`. Forecast chạy sau cùng nên lỗi forecast không chặn việc nạp Market/Seller. Forecast mặc định đến origin tháng 8/2018, tức dự báo tháng 9/2018. Mốc này khớp dữ liệu hiện có: tháng 8 là tháng báo cáo gần nhất theo quy tắc Gold, còn tháng 9 chỉ có một đơn hợp lệ. Chỉ cần đổi cutoff nếu muốn chạy tới origin khác. Lần đầu có thể lâu vì cần tải/build image. Script dừng khi một bước lỗi.
 
 Trước khi chạy:
 
@@ -114,10 +114,11 @@ Chỉ liệt kê các stage cần chạy. Stage **không** liệt kê sẽ **kh�
 | `gold-market` | Spark: Gold Market marts + export Parquet (`iceberg.gold`) |
 | `gold-seller` | Spark: Gold Seller marts + export Parquet (`iceberg.gold_seller`) |
 | `gold` | Alias: `gold-market` + `gold-seller` |
-| `forecast` | Spark: dự báo tháng, ghi `iceberg.gold.monthly_forecast` + export Parquet (chạy tay, không có trong DAG) |
 | `clickhouse-market` | Nạp Parquet Gold Market vào ClickHouse (`olist_gold`) |
 | `clickhouse-seller` | Nạp Parquet Gold Seller vào ClickHouse (`olist_gold_seller`) |
-| `clickhouse` | Alias: `clickhouse-market` + `clickhouse-seller` |
+| `forecast` | Spark: dự báo tháng, ghi `iceberg.gold.monthly_forecast` + export Parquet (chạy tay, không có trong DAG) |
+| `clickhouse-forecast` | Nạp Parquet forecast vào ClickHouse (`olist_gold.monthly_forecast`); không có trong DAG |
+| `clickhouse` | Alias: `clickhouse-market` + `clickhouse-seller` + `clickhouse-forecast` |
 | `all` | Giống không truyền arg (full pipeline) |
 
 Biến môi trường tuỳ chọn: `OLIST_SOURCE_URI` (mặc định `s3a://olist-lake/landing`), `OLIST_BRONZE_MODE` (`append` | `overwrite`, mặc định `append`),
@@ -147,7 +148,7 @@ Sau khi sửa schema / logic Gold (Silver đã sẵn sàng):
 Chỉ cập nhật forecast và nạp vào ClickHouse (Gold/ Silver đã sẵn sàng):
 
 ```powershell
-.\run_lakehouse.bat forecast clickhouse
+.\run_lakehouse.bat forecast clickhouse-forecast
 ```
 
 Chỉ nạp lại ClickHouse từ Parquet Gold/forecast đã export:
@@ -166,6 +167,7 @@ Chỉnh sửa tại:
 - `olist_pipeline.py` — stage `forecast`: ghi đè Iceberg `gold.monthly_forecast` rồi xuất Parquet
 - `layers/clickhouse/market/init_market.sql`, `layers/clickhouse/seller/init_seller.sql` — schema ClickHouse: bảng tạm `<t>__new`, bảng phục vụ (tạo nếu chưa có) và view
 - `layers/clickhouse/market/load_market.sql` (8 bảng), `layers/clickhouse/seller/load_seller.sql` (27 bảng) — nạp Parquet từ MinIO vào ClickHouse, mỗi bảng qua `<t>__new` rồi `EXCHANGE TABLES`
+- `layers/clickhouse/forecast/init_forecast.sql`, `load_forecast.sql` — nhánh ClickHouse riêng cho `monthly_forecast`, chạy tay; DAG `etl_lakehouse_medallion` không nạp bảng này vì không chạy stage `forecast`
 
 Sau đó, với infra đang chạy và Gold/Silver đã có dữ liệu:
 
