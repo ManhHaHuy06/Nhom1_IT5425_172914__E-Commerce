@@ -7,6 +7,8 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
     AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    # the simulator's lockstep mode triggers DAG runs through the stable REST API with basic auth
+    AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
     AIRFLOW__CORE__PARALLELISM: "4"
     AIRFLOW__WEBSERVER__WORKERS: "2"
     PYTHONPATH: /opt/airflow/include
@@ -98,6 +100,7 @@ services:
       OLTP_HOST: oltp-mysql
       OLTP_PORT: "3306"
       DATA_DIR: /data
+      AIRFLOW_URL: http://airflow-webserver:8080   # lockstep mode (AIRFLOW_ADMIN_USER/PASSWORD come from .env)
     depends_on:
       oltp-mysql:
         condition: service_healthy

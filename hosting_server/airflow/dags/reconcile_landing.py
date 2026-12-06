@@ -1,4 +1,6 @@
-"""Hourly Landing zone completeness check: OLTP rows at or below the committed watermark must all be in Landing.
+"""Hourly Landing zone completeness check (virtual time): OLTP rows with sim_updated_at at or below the committed
+watermark must all be in Landing; gaps are reported per virtual hour. In lockstep the simulator can also trigger it
+every N virtual hours (``run.py live --lockstep --reconcile-hours N``).
 
 Separate from ingest_oltp_to_landing because it reads the key columns of every landed batch of a table (cost grows
 with the number of batches); running it every 15 min would slow ingestion. A failure is final (no retry) and the
@@ -40,12 +42,14 @@ def reconcile_landing():
               f"landing_versions={result['landing_versions']} landing_objects={result['landing_objects']} "
               f"missing={len(missing)}")
         if len(missing):
-            first = missing["updated_at"].min().to_pydatetime()
+            first = missing["sim_updated_at"].min().to_pydatetime()
             rewind = (first - timedelta(milliseconds=1)).strftime("%Y-%m-%d %H:%M:%S.%f")
-            sample = missing.head(SAMPLE)[KEYS[table] + ["updated_at"]].to_dict("records")
+            sample = missing.head(SAMPLE)[KEYS[table] + ["sim_updated_at"]].to_dict("records")
+            per_hour = missing["sim_updated_at"].dt.floor("h").dt.strftime("%Y-%m-%d %H:00").value_counts().sort_index()
             raise AirflowFailException(
-                f"{table}: {len(missing)} OLTP row versions with updated_at <= {watermark} are not in Landing "
-                f"(oldest updated_at {first}). Sample: {sample}. To re-land them run "
+                f"{table}: {len(missing)} OLTP row versions with sim_updated_at <= {watermark} are not in Landing "
+                f"(oldest sim_updated_at {first}; per virtual hour: {per_hour.head(SAMPLE).to_dict()}). "
+                f"Sample: {sample}. To re-land them run "
                 f"`airflow variables set {watermark_var(table)} '{rewind}'`, then trigger ingest_oltp_to_landing "
                 f"and this DAG again.")
         return {**result, "missing": 0, "checked_at": datetime.utcnow().isoformat()}

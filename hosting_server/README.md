@@ -16,7 +16,17 @@ docker compose --profile sim run --rm simulator python run.py bootstrap --until 
 docker compose --profile sim run -d --name sim-live simulator python run.py live --speed 1440   # stop: docker stop sim-live && docker rm sim-live
 docker compose --profile sim run --rm simulator python run.py status
 docker compose --profile sim run --rm simulator python run.py pause | resume
+
+# OR lockstep (demo slice): stop at every 15 virtual minutes, trigger ingest_oltp_to_landing via the Airflow REST API,
+# wait for success, continue. Unpause the DAGs first. Ignores real time: ~5-10 s per slice (1-2 weeks ~ 670-1,340 runs).
+docker compose --profile sim run -d --name sim-live simulator python run.py live --lockstep --stop-at 2017-06-15
 ```
+**Virtual time.** Every transactional row carries `sim_created_at` / `sim_updated_at` (`DATETIME(3)`, the virtual time
+of the event). Bronze windows, `batch_id`, `ingest_date`, `snapshot_date` and the watermarks (`wm_sim__<table>`) are in
+virtual time; wall-clock `updated_at` is kept for Silver's dedup. Plain `live --speed 1440` still works, but 15 real
+minutes then cover ~15 virtual days, so intermediate row versions are collapsed (only lockstep keeps one version per
+15 virtual minutes). An OLTP database created before this change needs `source/sql/migrations/001_sim_time.sql`, but the
+supported path is a fresh `docker compose down -v` (no backfill: old rows would have NULL `sim_updated_at`).
 Airflow UI http://localhost:8080 (user/password: `AIRFLOW_ADMIN_*` in `.env`) – unpause
 `ingest_oltp_to_landing` (every 15 min), `ingest_reference_snapshot` (daily), `reconcile_landing` (hourly check)
 and `etl_lakehouse_medallion` (hourly cross-layer Lakehouse ETL).
@@ -30,9 +40,13 @@ docker compose --profile sim run --rm simulator python verify_source.py
 ```
 Landing completeness (DAG `reconcile_landing`, hourly; run now with
 `docker compose exec airflow-scheduler airflow dags test reconcile_landing`): every OLTP row version with
-`updated_at <= wm__<table>` must be in `landing/<table>/`. Rows can be skipped when a transaction commits more than
-`LAG_SECONDS` after its writes (`updated_at` is the statement time). On failure the task message gives the
-`airflow variables set wm__<table> '<ts>'` command that moves the watermark back so the next ingest run re-lands them.
+`sim_updated_at <= wm_sim__<table>` must be in `landing/<table>/` (gaps are listed per virtual hour). Windows are capped
+at `floor_15min(sim_state.virtual_ts)` and the simulator commits rows with `sim_state`, so the old commit-lag gap is
+gone. On failure the task message gives the `airflow variables set wm_sim__<table> '<ts>'` command that moves the
+watermark back so the next ingest run re-lands them.
+Acceptance of the lockstep change (orders with events >= 15 virtual minutes apart have several Landing versions):
+`docker compose exec airflow-scheduler python /opt/airflow/include/verify_landing_versions.py --since <lockstep start date>`;
+offline unit checks: `tests/test_virtual_time.py`.
 
 ## Downstream: olist-lakehouse
 `../olist-lakehouse` reads this Landing Zone (`s3a://olist-lake/landing`) with Spark, through host port 9000, as the
@@ -41,8 +55,8 @@ read-only user `LAKE_READER_*` (created by `infra/minio-init.sh`). Copy that key
 then let `etl_lakehouse_medallion` schedule the lakehouse or run `olist-lakehouse/run_lakehouse.bat`. Contract between the two:
 - Every Parquet batch of a table has the same schema (`arrow_schema` in `airflow/include/s3_utils.py`, derived from
   the OLTP columns), so Spark can read all batches together. Batches written before this change may have Arrow null
-  columns: reset the watermarks (`wm__*` Variables) and clear `landing/` to re-ingest.
-- Incremental tables keep `updated_at`; Silver keeps the newest version per key.
+  columns: reset the watermarks (`wm_sim__*` Variables) and clear `landing/` to re-ingest.
+- Incremental tables keep `updated_at` and `sim_updated_at` (extra Parquet columns, ignored by `load_bronze.py`); Silver keeps the newest version per key by wall-clock `updated_at`. `--start-date/--end-date` filter on `ingest_date`, which is now the VIRTUAL day.
 
 ## Code layout
 | File | Role |

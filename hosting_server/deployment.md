@@ -213,9 +213,9 @@ docker compose --profile sim run --rm simulator python run.py bootstrap --until 
 
 # Bật "website giả lập" và các DAG
 docker compose up -d simulator-live
-docker compose exec airflow-scheduler airflow dags unpause ingest_oltp_to_bronze
+docker compose exec airflow-scheduler airflow dags unpause ingest_oltp_to_landing
 docker compose exec airflow-scheduler airflow dags unpause ingest_reference_snapshot
-docker compose exec airflow-scheduler airflow dags unpause reconcile_bronze   # kiểm tra Bronze đủ dữ liệu, mỗi giờ
+docker compose exec airflow-scheduler airflow dags unpause reconcile_landing   # kiểm tra Landing đủ dữ liệu, mỗi giờ
 ```
 
 ### Kiểm tra sau deploy
@@ -333,7 +333,7 @@ for p in c.get_paginator("list_objects_v2").paginate(Bucket=bucket(), Prefix="br
             c.delete_object(Bucket=bucket(), Key=k)
 EOF
 for t in customers orders order_items order_payments order_reviews; do
-  docker compose exec airflow-scheduler airflow variables delete wm__$t
+  docker compose exec airflow-scheduler airflow variables delete wm_sim__$t
 done
 ```
 
@@ -371,7 +371,7 @@ done
 | `docker compose build` lỗi khi build MinIO | Cần truy cập GitHub/Go proxy; thử lại hoặc kiểm tra mạng. Image MinIO chính thức không còn tải được nên bắt buộc build từ source |
 | Cổng 3307/8080/9000 vẫn mở ra ngoài | Quên `!override`, hoặc chạy compose mà không kèm file prod (kiểm tra `echo $COMPOSE_FILE`) |
 | `simulator-live` khởi động lại liên tục | Chưa chạy `bootstrap` (thiếu `sim_state`) hoặc đã phát hết dữ liệu. Xem log; dùng `restart: on-failure` |
-| DAG chạy nhưng Bronze toàn file rỗng | Simulator đang dừng (không có dữ liệu mới) — bình thường. Nếu OLTP có dữ liệu mà Bronze rỗng, đối chiếu watermark `wm__*` với `updated_at` trong OLTP |
+| DAG chạy nhưng Bronze toàn file rỗng | Simulator đang dừng (không có dữ liệu mới) — bình thường. Nếu OLTP có dữ liệu mà Bronze rỗng, đối chiếu watermark `wm_sim__*` với `sim_updated_at` trong OLTP |
 | Airflow không thấy DAG | `docker compose exec airflow-scheduler airflow dags list-import-errors` |
 | Spark không kết nối được MinIO | Thiếu `path.style.access=true`, sai endpoint, hoặc JAR `hadoop-aws` không khớp phiên bản |
 | Spark/Power BI không kết nối được Aiven | IP chưa nằm trong allowlist, hoặc thiếu SSL |

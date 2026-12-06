@@ -1,5 +1,7 @@
 -- OLTP schema (3NF) for the simulated Olist shop. DB name comes from MYSQL_DATABASE.
 -- created_at / updated_at are wall-clock (system) times; business timestamps keep CSV values.
+-- sim_created_at / sim_updated_at are the VIRTUAL (simulated) time of the event that created / last changed the row,
+-- written by the simulator (source/replay.py). The Landing ingestion watermark and windows run on sim_updated_at.
 
 CREATE TABLE customers (
   customer_id VARCHAR(32) PRIMARY KEY,
@@ -9,7 +11,10 @@ CREATE TABLE customers (
   customer_state CHAR(2),
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  sim_created_at DATETIME(3) NULL,
+  sim_updated_at DATETIME(3) NULL,
   KEY idx_upd (updated_at),
+  KEY idx_sim_upd (sim_updated_at),
   KEY idx_unique (customer_unique_id)
 );
 
@@ -24,7 +29,10 @@ CREATE TABLE orders (
   order_estimated_delivery_date DATETIME NULL,
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  sim_created_at DATETIME(3) NULL,
+  sim_updated_at DATETIME(3) NULL,
   KEY idx_upd (updated_at),
+  KEY idx_sim_upd (sim_updated_at),
   KEY idx_customer (customer_id),
   CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) REFERENCES customers(customer_id)
 );
@@ -39,8 +47,11 @@ CREATE TABLE order_items (
   freight_value DECIMAL(10,2),
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  sim_created_at DATETIME(3) NULL,
+  sim_updated_at DATETIME(3) NULL,
   PRIMARY KEY (order_id, order_item_id),
-  KEY idx_upd (updated_at)
+  KEY idx_upd (updated_at),
+  KEY idx_sim_upd (sim_updated_at)
 );
 
 CREATE TABLE order_payments (
@@ -51,8 +62,11 @@ CREATE TABLE order_payments (
   payment_value DECIMAL(10,2),
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  sim_created_at DATETIME(3) NULL,
+  sim_updated_at DATETIME(3) NULL,
   PRIMARY KEY (order_id, payment_sequential),
-  KEY idx_upd (updated_at)
+  KEY idx_upd (updated_at),
+  KEY idx_sim_upd (sim_updated_at)
 );
 
 -- review_id is NOT unique in the CSV (814 duplicate rows) -> surrogate key
@@ -67,8 +81,11 @@ CREATE TABLE order_reviews (
   review_answer_timestamp DATETIME,
   created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  sim_created_at DATETIME(3) NULL,
+  sim_updated_at DATETIME(3) NULL,
   UNIQUE KEY uq_review (review_id, order_id),
   KEY idx_upd (updated_at),
+  KEY idx_sim_upd (sim_updated_at),
   KEY idx_order (order_id)
 );
 
@@ -112,6 +129,8 @@ CREATE TABLE sim_state (
   id TINYINT PRIMARY KEY DEFAULT 1,
   virtual_ts DATETIME NOT NULL,
   speed DOUBLE NOT NULL,
-  status VARCHAR(8) NOT NULL DEFAULT 'running',
+  status VARCHAR(8) NOT NULL DEFAULT 'running',   -- running | paused
+  pending_run_id VARCHAR(255) NULL,               -- lockstep: dag_run_id in flight (NULL = not waiting); independent of status
+  pending_ts DATETIME NULL,                       -- lockstep: virtual boundary that run ingests
   updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 );
