@@ -56,12 +56,12 @@ refactor_project/
 │   │   └── verify_source.py                # reconciliation OLTP vs CSV (counts, status, timestamps, sums)
 │   ├── airflow/
 │   │   ├── Dockerfile                      # adds pymysql cryptography pyarrow boto3 sqlalchemy pandas (constraints-2.10.5)
-│   │   ├── dags/ingest_oltp_to_bronze.py   # */15 min incremental extract, watermark Variables wm__<table>
+│   │   ├── dags/ingest_oltp_to_bronze.py   # */15 min incremental extract on sim_updated_at (virtual time), watermark Variables wm_sim__<table>
 │   │   ├── dags/ingest_reference_snapshot.py # @daily full snapshot of reference tables
-│   │   ├── dags/reconcile_bronze.py        # @hourly check: OLTP versions <= wm__<table> all present in Bronze
+│   │   ├── dags/reconcile_bronze.py        # @hourly check: OLTP versions <= wm_sim__<table> all present in Bronze
 │   │   └── include/                        # on PYTHONPATH (/opt/airflow/include)
 │   │       ├── bronze.py                   # Bronze key layout (stamp, incremental_prefix, snapshot_prefix, manifest_key), TRANSACTION_TABLES, watermark_var() + land() chunked SQL→Parquet loop
-│   │       ├── reconcile.py                # KEYS (PK per table), check_table(): OLTP (key, updated_at) vs Bronze
+│   │       ├── reconcile.py                # KEYS (PK per table), check_table(): OLTP (key, sim_updated_at) vs Bronze
 │   │       ├── oltp.py                     # engine() from Variable OLTP_URL
 │   │       └── s3_utils.py                 # boto3 client, arrow_schema(), put_parquet(), put_json(), list_keys(), delete_keys(), read_parquet()
 │   ├── .gitattributes                      # *.sh eol=lf (02_users.sh, minio-init.sh run in Linux containers)
@@ -148,7 +148,7 @@ hosting_server (`docker compose up -d --build` in `hosting_server/`):
 1. `oltp-mysql` starts; on an **empty** `oltp_data` volume runs `01_schema.sql` then `02_users.sh`.
 2. `minio` healthy → `minio-init` runs `infra/minio-init.sh`: `mc mb olist-lake`, writes `.keep` in `bronze/ silver/ gold/ _quarantine/`, creates `LAKE_READER_*` user with policy `lake-reader` (`s3:GetBucketLocation`, `s3:ListBucket`, `s3:GetObject` on the bucket).
 3. `airflow-postgres` healthy → `airflow-init` (`airflow db migrate`, create admin user) → `airflow-webserver` (:8080) + `airflow-scheduler`.
-4. Airflow Variables are injected via env `AIRFLOW_VAR_OLTP_URL`, `AIRFLOW_VAR_MINIO_ENDPOINT` (`http://minio:9000`), `AIRFLOW_VAR_MINIO_ACCESS_KEY/SECRET_KEY/BUCKET`. Watermarks `wm__<table>` are real (DB-stored) Variables created at first commit.
+4. Airflow Variables are injected via env `AIRFLOW_VAR_OLTP_URL`, `AIRFLOW_VAR_MINIO_ENDPOINT` (`http://minio:9000`), `AIRFLOW_VAR_MINIO_ACCESS_KEY/SECRET_KEY/BUCKET`. Watermarks `wm_sim__<table>` are real (DB-stored) Variables created at first commit.
 5. One-time data prep in `simulator` (profile `sim`): `seed.py` → `build_events.py` → `run.py bootstrap --until 2017-06-01`.
 6. DAGs are created paused (Airflow default) — must be unpaused in UI.
 
@@ -178,21 +178,26 @@ order_status = IF(FIELD(cur) < FIELD(target), target, cur)` (forward-only); `_re
 `_terminal` unconditional status UPDATE.
 `live`: polls `sim_state.status` every 1 s; `paused` re-anchors `VirtualClock` (paused wall time is not replayed); exits when virtual time passes last event. `--speed 1440` = 1 real min ↔ 1 virtual day.
 
-### 3.3 Flow B — Incremental ingestion (`ingest_oltp_to_bronze`, every 15 min)
+### 3.3 Flow B — Incremental ingestion (`ingest_oltp_to_bronze`, virtual-time windows)
 
 ```
 get_window ──► extract_load.expand(table ∈ TABLES) ──► write_manifest ──► commit_watermark (outlet Dataset s3://olist-lake/bronze/)
 ```
-1. `get_window`: `wm_to = SELECT NOW(3) - INTERVAL 10 SECOND` (DB clock, `LAG_SECONDS`); `wm_from = Variable wm__<t>` default `1970-01-01 00:00:00`. Same `wm_to` for all 5 tables.
-2. `extract_load(table)`: `SELECT * FROM <t> WHERE updated_at > :a AND updated_at <= :b ORDER BY updated_at`, streamed `chunksize=100_000`; via `bronze.land()` appends `_ingested_at`, `_source_table`, `_batch_id=stamp(wm_from)`, `_op='upsert'`; writes `bronze/<t>/ingest_date=<wm_to YYYYMMDD>/batch_id=<stamp(wm_from)>/part-NNNNN.parquet` with fixed `arrow_schema` (snappy, µs timestamps). After writing, `land()` deletes any other object in that prefix (parts left by an earlier attempt that produced more chunks).
-3. `write_manifest`: `bronze/_manifests/batch_id=<stamp(wm_to)>/manifest.json` (`{batch_id, tables[{table,rows,parts,stale_parts_removed,from,to}], total_rows}`). Note: manifest key uses `wm_to`, data keys use `wm_from`.
-4. `commit_watermark`: sets every `wm__<t>` = `wm_to` **only after** all tables + manifest succeeded → failed runs re-read the same window and overwrite the same keys.
-Settings: `catchup=False`, `max_active_runs=1`, `retries=3`, `retry_delay=1m`.
+Everything is in **virtual (simulated) time**: rows carry `sim_created_at`/`sim_updated_at` (DATETIME(3), set by `replay.py` from the event `ts`), wall-clock `updated_at` is kept only for Silver's dedup.
+1. `get_window`: `bronze.compute_window(sim_state.virtual_ts, watermarks)`: `wm_to = floor_slice(virtual_ts)` (15 virtual min; only closed slices — the simulator commits rows + `sim_state` together, so no lag margin), `wm_from = Variable wm_sim__<t>` default `1970-01-01 00:00:00.000000` (first run = ONE batch EPOCH→cap). Same window for all 5 tables. No `sim_state` or no new closed slice → `AirflowSkipException`.
+2. `extract_load(table)`: `SELECT * FROM <t> WHERE sim_updated_at > :a AND sim_updated_at <= :b ORDER BY sim_updated_at`, streamed `chunksize=100_000`; via `bronze.land()` appends `_ingested_at`, `_source_table`, `_batch_id=stamp(wm_from)`, `_op='upsert'`; writes `bronze/<t>/ingest_date=<virtual day of wm_to>/batch_id=<stamp(wm_from)>/part-NNNNN.parquet` with fixed `arrow_schema` (snappy, µs timestamps; includes `sim_*` columns). After writing, `land()` deletes any other object in that prefix.
+3. `write_manifest`: `bronze/_manifests/batch_id=<stamp(wm_to)>/manifest.json` (`{batch_id, tables[{table,rows,parts,stale_parts_removed,from,to}], total_rows}`). Manifest key uses `wm_to`, data keys use `wm_from`.
+4. `commit_watermark`: sets every `wm_sim__<t>` = `wm_to` **only after** all tables + manifest succeeded.
+Settings: `schedule */15`, `catchup=False`, `max_active_runs=1`, `retries=3`, `retry_delay=1m`. Real-time cron only decides how often we look; in `run.py live --lockstep` the simulator triggers the DAG itself (see §3.2b).
 
-`ingest_reference_snapshot` (@daily): for `products, sellers, geolocation, product_category_name_translation` full `SELECT *`
+### 3.2b Lockstep mode (`run.py live --lockstep [--stop-at ISO] [--reconcile-hours N]`)
+Loop: replay events up to the next 15-virtual-minute boundary (as fast as possible, real speed ignored) → at a boundary persist `sim_state.pending_run_id/pending_ts` → `POST /api/v1/dags/ingest_oltp_to_bronze/dagRuns` with deterministic `dag_run_id=lockstep__<YYYYmmddTHHMMSS>` (HTTP 409 = reuse existing run) → poll until `success` (stop on `failed`/timeout, error says to clear the run) → once per virtual day also `ingest_reference_snapshot` (`lockstep__ref__<day>`), optionally `reconcile_bronze` every N virtual hours → clear pending. A restart re-polls `pending_run_id` instead of re-triggering; `pause/resume` only touch `status` and never the pending columns. Needs `AIRFLOW__API__AUTH_BACKENDS` with `basic_auth` (compose) and `AIRFLOW_URL`/`AIRFLOW_ADMIN_*` env in the simulator. Live phase 06/2017–10/2018 ≈ 49,000 ingests (3–6 days at 5–10 s each): use it for a demo slice (1–2 weeks ≈ 670–1,340 ingests). Alternative that keeps k=1440 (not built): CDC (Debezium) on the ROW binlog, grouping records into 15-virtual-minute slices of `sim_updated_at`.
+
+`ingest_reference_snapshot` (@daily; `snapshot_date` = `DATE(sim_state.virtual_ts)`, `ds` before any bootstrap): for `products, sellers, geolocation, product_category_name_translation` full `SELECT *`
 (chunk 200k) → `bronze/ref_{products,sellers,geolocation,category_translation}/snapshot_date=<ds>/part-NNNNN.parquet`, metadata `_ingested_at, _source_table, _snapshot_date`.
 
-`reconcile_bronze` (@hourly, `max_active_runs=1`, `retries=1`): `check.expand(table ∈ TRANSACTION_TABLES)`. Per table: reads committed `wm__<t>` (skips if unset), `SELECT <PK>, updated_at FROM <t> WHERE updated_at <= wm` from OLTP, reads PK + `updated_at` of every Parquet object under `bronze/<t>/`, compares `(PK, updated_at)` at ms precision. Any OLTP version missing in Bronze → `AirflowFailException` (no retry) with count, sample keys and the repair command `airflow variables set wm__<t> '<oldest missing updated_at − 1 ms>'` (next ingest run re-lands from there; duplicate versions are deduped by Silver). Separate DAG because it reads all batches of a table (one small empty Parquet per table is written every 15-min run even without changes).
+
+`reconcile_bronze` (@hourly, `max_active_runs=1`, `retries=1`; lockstep can also trigger it every N virtual hours): `check.expand(table ∈ TRANSACTION_TABLES)`. Per table: reads committed `wm_sim__<t>` (skips if unset), `SELECT <PK>, sim_updated_at FROM <t> WHERE sim_updated_at <= wm` from OLTP, reads PK + `sim_updated_at` of every Parquet object under `bronze/<t>/` (objects landed before this change lack the column → clear error), compares `(PK, sim_updated_at)` at ms precision. Missing versions → `AirflowFailException` (no retry) with count, sample keys, counts per virtual hour and the repair command `airflow variables set wm_sim__<t> '<oldest missing sim_updated_at − 1 ms>'`.
 
 ### 3.4 Flow C — Lakehouse batch (`run_lakehouse.bat` → `olist_pipeline.py`)
 
@@ -307,8 +312,8 @@ No HTTP API is implemented in this repo (FastAPI/CDC were planned, not built). I
 | `python seed.py`, `build_events.py`, `verify_source.py` | idempotent seed; regenerate events; prints PASS/FAIL lines + `ALL PASS` |
 | Airflow DAG `ingest_oltp_to_bronze` | schedule `*/15 * * * *`; outlet Dataset `s3://olist-lake/bronze/` (no consumer DAG exists) |
 | Airflow DAG `ingest_reference_snapshot` | schedule `@daily`, keyed by logical date `ds` |
-| Airflow DAG `reconcile_bronze` | schedule `@hourly`; fails if an OLTP row version `<= wm__<t>` is absent from Bronze; ad hoc: `airflow dags test reconcile_bronze` |
-| Airflow Variables | `OLTP_URL`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` (env-injected); `wm__customers|orders|order_items|order_payments|order_reviews` (state) |
+| Airflow DAG `reconcile_bronze` | schedule `@hourly`; fails if an OLTP row version `<= wm_sim__<t>` is absent from Bronze; ad hoc: `airflow dags test reconcile_bronze` |
+| Airflow Variables | `OLTP_URL`, `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET` (env-injected); `wm_sim__customers|orders|order_items|order_payments|order_reviews` (state) |
 | `olist_pipeline.py` | `--stage {ddl,bronze,silver-dimensions,silver-facts,gold}` (required), `--layers-dir` (required), `--mode {overwrite,append}` (default `overwrite`), `--source-uri` (default `s3a://olist-lake/bronze`), `--start-date`, `--end-date`, `--batch-id` (default `UTC%Y%m%dT%H%M%S-<8hex>`) |
 | `run_lakehouse.bat [stage ...]` | stages: `infra ddl bronze silver-dimensions|silver-dims silver-facts silver gold clickhouse all help`; env `OLIST_SOURCE_URI`, `OLIST_BRONZE_MODE`, `OLIST_BATCH_ID`, `OLIST_START_DATE`, `OLIST_END_DATE` |
 | Bronze Parquet contract (hosting → lakehouse) | fixed schema per table across batches; incremental tables carry `updated_at`; key layout §4.2; reader user needs `ListBucket` |
@@ -371,7 +376,7 @@ Verification (fresh DB only — it truncates nothing):
 docker compose --profile sim run --rm simulator python run.py bootstrap --until 2018-12-31
 docker compose --profile sim run --rm simulator python verify_source.py
 ```
-Reset Bronze + watermarks: `hosting_server/deployment.md` §7.4 (delete non-`ref_` objects under `bronze/`, `airflow variables delete wm__<t>`).
+Reset Bronze + watermarks: `hosting_server/deployment.md` §7.4 (delete non-`ref_` objects under `bronze/`, `airflow variables delete wm_sim__<t>`).
 Schema change in OLTP: `01_schema.sql` only runs on an empty volume → `docker compose down -v` (destroys data) or apply DDL manually.
 
 olist-lakehouse (PowerShell/cmd in `olist-lakehouse/`, Docker Desktop running, hosting_server DAGs run at least once):
@@ -405,9 +410,9 @@ Deploy: `hosting_server/deployment.md` (compose override `docker-compose.prod.ym
 ### 7.2 Invariants — do not break
 1. **Parquet schema stability**: every batch of a Bronze table must use `s3_utils.arrow_schema(...)`. Without it an all-NULL column (e.g. `order_delivered_customer_date` of new orders) is written as Arrow `null` type and Spark cannot read the table's batches together. Money columns stay float64 (`coerce_float`).
 2. **Timestamps must be µs** (`coerce_timestamps="us"`); Spark cannot read ns Parquet.
-3. **Bronze `batch_id` = `stamp(wm_from)`** (`include/bronze.py`), not `data_interval_end`. Using interval-based keys caused overlapping scheduled/manual runs to overwrite each other's data after the watermark advanced (real incident, `implementation_log.md` §6).
-4. **Watermark commit must stay the last task** (`commit_watermark` depends on `write_manifest` depends on all mapped `extract_load`). Never set `wm__*` inside `extract_load`.
-5. `LAG_SECONDS=10` window end uses the **DB clock** (`NOW(3)`), because `updated_at` is DB-generated. Don't switch to Airflow worker time.
+3. **Bronze `batch_id` = `stamp(wm_from)`** (virtual time) (`include/bronze.py`), not `data_interval_end`. Using interval-based keys caused overlapping scheduled/manual runs to overwrite each other's data after the watermark advanced (real incident, `implementation_log.md` §6).
+4. **Watermark commit must stay the last task** (`commit_watermark` depends on `write_manifest` depends on all mapped `extract_load`). Never set `wm_sim__*` inside `extract_load`. The Variable is named `wm_sim__*` because old `wm_sim__*` hold wall-clock 2026 values that would stall virtual-time ingestion.
+5. The window end is `floor_slice(sim_state.virtual_ts)`, never Airflow/worker/DB wall-clock: the simulator commits each event chunk and `sim_state` in ONE transaction, and `replay_until` never splits events sharing a `ts` across chunks (`chunk_end`), so every event with `ts <= virtual_ts` is visible and rows with `sim_updated_at <= wm_to` are final. `floor_slice` exists in both `source/clock.py` and `airflow/include/bronze.py` (separate images): keep them identical (`tests/test_virtual_time.py` checks it). `replay.py` must keep `sim_updated_at = GREATEST(COALESCE(sim_updated_at, ts), ts)` in every UPDATE (events are applied grouped by kind, not by ts).
 6. **Column order is a cross-system contract**: `layers/gold/create_gold_tables.sql` ↔ export Parquet ↔ `layers/clickhouse/init_gold.sql` (positional `SELECT *` in `load_gold.sql`). Adding/reordering a Gold column requires editing both DDLs, `build_marts.py`, and (if exposed) the ClickHouse view + Power BI `tables/*.tmdl`.
 7. Gold/Silver/Bronze DDL is `CREATE TABLE IF NOT EXISTS` → changing an existing table's columns needs `DROP TABLE iceberg.<layer>.<t>` (or `ALTER`) before `ddl`; `conform()` will raise on missing columns. Bronze only auto-migrates `source_updated_at` (`ensure_metadata_columns`).
 8. ClickHouse staging tables `<t>__new` are recreated every `clickhouse` stage (`CREATE OR REPLACE`) and swapped into the serving tables with `EXCHANGE TABLES` only after all 8 loads succeed; serving tables are created only if missing, so `clickhouse-init` at compose up no longer empties them. A view that references a newly added column fails until the serving table has the new schema: `DROP TABLE olist_gold.<t>` once, then rerun `clickhouse`. Running `clickhouse` without `gold` reloads stale exports.
@@ -418,10 +423,11 @@ Deploy: `hosting_server/deployment.md` (compose override `docker-compose.prod.ym
 
 ### 7.3 Known gotchas & technical debt
 - **Bronze "overwrite" replaces the whole table** (unpartitioned + `overwritePartitions`). `olist_pipeline.parse_args` therefore rejects `--stage bronze` with `--start-date/--end-date` unless `--mode append`. Use `OLIST_BRONZE_MODE=append` for partial loads (duplicates are tolerated by `latest()`).
-- Date filters for `hosting` source refer to `ingest_date` (Airflow landing day of `wm_to`), not order purchase dates.
+- Date filters for `hosting` source refer to `ingest_date` = the VIRTUAL day of `wm_to` (not wall-clock, not necessarily the order purchase date; the first batch after bootstrap lands under the bootstrap end date).
 - Retries of the same window/snapshot rewrite the same prefix and `land()` removes leftover parts. A failed run re-done by a *new* DAG run keeps `wm_from` but gets a new `wm_to`, so if the day changed its batch lands under a different `ingest_date=` and the partial files of the failed run stay (duplicate row versions, harmless because Silver dedups).
-- Watermark gap: `updated_at` is the statement time, not the commit time. A transaction committing more than `LAG_SECONDS` (10 s) after its writes leaves rows behind an already-read window; they are never extracted. Simulator chunks commit in ~0.7 s (full bootstrap 493,937 events in ~70 s), so this is unlikely, and `reconcile_bronze` detects it.
-- `ingest_reference_snapshot` keys by logical date `ds`; Bronze reads only the max `snapshot_date`. Reference tables have no `updated_at`, so `source_updated_at` is NULL and `latest()` falls back to `loaded_at`.
+- Windows are state-based: a window returns the CURRENT row state with `sim_updated_at` in (from, to]. Only lockstep (one run per 15 virtual min) keeps every intermediate version; with plain `live --speed 1440` a row updated several times between two runs lands once (its latest state), and a row whose newer `sim_updated_at` is already past `wm_to` is skipped until a later window. Bootstrap history collapses into the first batch (one version per row). Existing DBs/Bronze from before the change: re-bootstrap from scratch (`down -v`, clear `bronze/`); `migrations/001_sim_time.sql` adds the columns but old rows keep NULL `sim_updated_at` and are never ingested.
+- In lockstep, run ids are deterministic: re-bootstrapping to the same virtual time against an Airflow DB that still has `lockstep__<ts>` runs reuses them (HTTP 409) and skips the real ingest. Always reset Airflow together with OLTP.
+- `ingest_reference_snapshot` keys by virtual day (`DATE(sim_state.virtual_ts)`); Bronze reads only the max `snapshot_date`. Reference tables have no `updated_at`, so `source_updated_at` is NULL and `latest()` falls back to `loaded_at`.
 - `fact_reviews` dedups on `review_id` alone while OLTP uniqueness is `(review_id, order_id)`: 789 review_ids map to multiple orders; which order keeps the review depends on version order (~70 orders differ run-to-run). Changing the key changes Gold metrics — coordinate with `docs/GOLD_DESIGN.md`.
 - Silver drops ~1,400 orders with inverted timelines (A1–A6) → Silver ≈ 98,059 orders vs 99,441 in OLTP; Gold `fact_item_sales` ≈ 110,500 rows. These are expected reference numbers for a full replay.
 - `dim_customer` picks city/state from the max `customer_id` per person (deterministic but arbitrary).
@@ -432,15 +438,9 @@ Deploy: `hosting_server/deployment.md` (compose override `docker-compose.prod.ym
 - `infrastructure/minio/init-buckets.sh` force-removes buckets named `olist` and `warehouse` on every start.
 - `hosting_server/infra/minio/Dockerfile` uses `go install ...@latest` → rebuilds pull whatever MinIO master is current; `iceberg-rest-fixture:latest` is also unpinned.
 - `run_lakehouse.bat` is Windows-only. The old crawler source (`olist-crawler-to-minio` / `olist-data-source-v2`, CSV in a `handoff` bucket) has been removed: no `datasource`/`crawl` stages, no `--source` flag, `handoff` bucket no longer created; `hosting_server` Parquet is the only Bronze source.
-- `run.py` crash-resume edge case: `sim_state.virtual_ts` is saved as the last ts of a committed chunk and resume uses `searchsorted(side="right")`; events sharing that exact ts but falling in the next uncommitted chunk would be skipped after a crash mid-chunk-boundary.
+- `run.py` chunks never split events with equal `ts` (`chunk_end`), so the former crash-resume skip of events sharing the last saved ts no longer happens.
 - `run.py live` ignores `--speed` changes made via `sim_state.speed` (speed comes only from CLI).
-- **Real-time vs virtual-time mismatch in Flow B (open design debt).** The simulator stamps `updated_at` with the *real* wall-clock time of each statement, while the replayed events carry virtual time (speed k = 1440, 1 real second ≈ 24 virtual minutes). A 15-minute Airflow cron therefore covers ~15 real minutes ≈ 15 virtual days, and two events of the same order that are ≥15 *virtual* minutes apart (in practice, ~0.6 real seconds) land in the same window — Bronze only sees the final state, not both versions. A DAG run takes only a few seconds, so changing the Airflow cron alone cannot fix it; the simulator and the ingestion layer must be coordinated. Proposed fix:
-  1. Add `sim_created_at`, `sim_updated_at` (`DATETIME(3)`, indexed) to the 5 transactional tables; the simulator writes the event's virtual timestamp there (`source/sql/01_schema.sql`, `source/replay.py`).
-  2. Compute the watermark and load window on `sim_updated_at`, sliced into 15-virtual-minute windows; name `batch_id` and the landing folder after the virtual window (`airflow/include/bronze.py`, `ingest_oltp_to_bronze.py`).
-  3. Lockstep mode: the simulator pauses at every 15-virtual-minute mark, triggers the DAG through the Airflow REST API, waits for the run to finish, then resumes; the wait state is stored in `sim_state` (`source/run.py`). The whole live phase 06/2017–10/2018 is ≈ 49,000 ingests (3–6 days at 5–10 s each), so use lockstep only for a demo slice, e.g. 1–2 weeks of data (≈ 670–1,340 ingests).
-  4. Alternative that keeps k = 1440: capture changes with CDC (Debezium) on the already-enabled ROW binlog, then group records into 15-virtual-minute slices of `sim_updated_at`.
-  5. `reconcile_bronze` must reconcile per virtual hour; `ingest_reference_snapshot` must set `snapshot_date` from the virtual day.
-  6. Acceptance test: an order with two events ≥15 virtual minutes apart must have both versions in Bronze; `verify_source.py` and the Bronze reconciliation must still PASS.
+- **Real-time vs virtual-time mismatch in Flow B — fixed by virtual-time ingestion.** `updated_at` is wall-clock while events carry virtual time (k = 1440: 15 virtual min = 0.625 s real; a 15-min cron covers ~15 virtual days), so Bronze used to see only the final state of an order. Now rows carry `sim_updated_at`, windows/watermark/`batch_id`/`ingest_date`/`snapshot_date`/reconcile are virtual (§3.3) and `run.py live --lockstep` synchronises simulator and Airflow (§3.2b). Residual limits: lockstep is slow (demo slices only), plain k=1440 still collapses versions, CDC (Debezium) would keep k=1440 and is not built. The end-to-end lockstep run (Docker + Airflow + MinIO) has not been executed; offline checks are in `hosting_server/tests/test_virtual_time.py`, the acceptance check is `airflow/include/verify_bronze_versions.py`.
 - Dataset outlet `s3://olist-lake/bronze/` has no consumer; lakehouse is triggered manually.
 - README claims Silver/Gold facts are month-partitioned; only Gold `fact_order_summary` and `fact_item_sales` are (`months(purchase_date)`). Silver tables are unpartitioned.
 - `docs/GOLD_DESIGN.md` §4 mentions an ODBC connector; the model actually uses the HTTP `GoldTable` M function.

@@ -55,6 +55,14 @@ def main():
             .set_index("review_score").c.sort_index().to_dict())
     check("review_score distribution", r_csv == r_db, str(r_db))
 
+    # virtual-time stamps (drive the Bronze windows): set on every row, never before creation
+    for t in TRANSACTION_TABLES:
+        bad = int(q(f"SELECT COUNT(*) c FROM {t} WHERE sim_created_at IS NULL OR sim_updated_at IS NULL "
+                    f"OR sim_updated_at < sim_created_at").c[0])
+        check(f"sim_created_at/sim_updated_at {t}", bad == 0, f"bad_rows={bad}")
+    o_sim = q("SELECT order_id, order_purchase_timestamp p, sim_created_at c, sim_updated_at u FROM orders")
+    check("orders.sim_created_at = purchase timestamp", (pd.to_datetime(o_sim.c) == pd.to_datetime(o_sim.p)).all())
+
     conn.close()
     print("ALL PASS" if check.ok else "SOME FAILED")
     return 0 if check.ok else 1

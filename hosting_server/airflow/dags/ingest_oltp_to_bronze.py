@@ -1,6 +1,10 @@
-"""Incremental ingestion OLTP -> MinIO Bronze (every 15 min).
+"""Incremental ingestion OLTP -> MinIO Bronze (virtual-time windows).
 
-Window (wm_from, wm_to], wm_to = DB NOW() - 10s (so uncommitted rows are not skipped).
+Window (wm_from, wm_to] over ``sim_updated_at`` (the VIRTUAL time of the event that last changed a row), where
+wm_to = floor to 15 virtual minutes of ``sim_state.virtual_ts``. The simulator commits rows and sim_state in one
+transaction, so every row with sim_updated_at <= wm_to is final and visible: no wall-clock lag margin is needed.
+Real-time scheduling (*/15) only decides how often we look; WHAT a window contains depends on the simulator, which in
+``run.py live --lockstep`` stops at each 15-virtual-minute mark and triggers this DAG (so every slice is its own batch).
 The watermark is committed only after every table and the manifest were written, so a failed run is
 simply re-read from the same window. Object keys derive from the window START (wm_from): it only moves
 forward when a window is committed, so a retry of the same window overwrites its own files, while two
@@ -11,19 +15,17 @@ from datetime import timedelta
 import pendulum
 from airflow.datasets import Dataset
 from airflow.decorators import dag, task
+from airflow.exceptions import AirflowSkipException
 from airflow.models import Variable
 from sqlalchemy import text
 
+from bronze import EPOCH, compute_window, incremental_prefix, land, manifest_key, stamp, watermark_var
 from bronze import TRANSACTION_TABLES as TABLES
-from bronze import incremental_prefix, land, manifest_key, stamp, watermark_var
 from oltp import engine
 from s3_utils import put_json
 
 BRONZE_READY = Dataset("s3://olist-lake/bronze/")
 CHUNK = 100_000
-LAG_SECONDS = 10
-EPOCH = "1970-01-01 00:00:00"
-TS_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 
 
 @dag(
@@ -39,9 +41,13 @@ def ingest_oltp_to_bronze():
     @task
     def get_window():
         with engine().connect() as c:
-            wm_to = c.execute(text(f"SELECT NOW(3) - INTERVAL {LAG_SECONDS} SECOND")).scalar()
-        wm_to = wm_to.strftime(TS_FORMAT)
-        return {t: {"from": Variable.get(watermark_var(t), EPOCH), "to": wm_to} for t in TABLES}
+            virtual_ts = c.execute(text("SELECT virtual_ts FROM sim_state WHERE id = 1")).scalar()
+        if virtual_ts is None:
+            raise AirflowSkipException("no sim_state yet: run the simulator bootstrap first")
+        window = compute_window(virtual_ts, {t: Variable.get(watermark_var(t), EPOCH) for t in TABLES})
+        if window is None:
+            raise AirflowSkipException(f"no new closed 15-virtual-minute slice (virtual_ts={virtual_ts})")
+        return window
 
     @task
     def extract_load(table: str, window: dict):
@@ -49,7 +55,7 @@ def ingest_oltp_to_bronze():
         prefix = incremental_prefix(table, ingest_date=w["to"][:10].replace("-", ""), batch_id=stamp(w["from"]))
         result = land(
             table,
-            f"SELECT * FROM {table} WHERE updated_at > :a AND updated_at <= :b ORDER BY updated_at",
+            f"SELECT * FROM {table} WHERE sim_updated_at > :a AND sim_updated_at <= :b ORDER BY sim_updated_at",
             prefix,
             meta={"_source_table": table, "_batch_id": stamp(w["from"]), "_op": "upsert"},
             chunksize=CHUNK,

@@ -1,10 +1,17 @@
-"""Daily full snapshot of reference tables -> MinIO Bronze (bronze/ref_<table>/snapshot_date=YYYY-MM-DD/)."""
+"""Daily full snapshot of reference tables -> MinIO Bronze (bronze/ref_<table>/snapshot_date=YYYY-MM-DD/).
+
+``snapshot_date`` is the VIRTUAL day (DATE(sim_state.virtual_ts)), not the Airflow logical date; before the first
+bootstrap (no sim_state) it falls back to ``ds``. Lockstep mode triggers this DAG once per virtual day.
+"""
 from datetime import timedelta
 
 import pendulum
 from airflow.decorators import dag, task
 
+from sqlalchemy import text
+
 from bronze import land, snapshot_prefix
+from oltp import engine
 
 # OLTP table -> Bronze dataset name
 REF = {
@@ -27,8 +34,13 @@ CHUNK = 200_000
 )
 def ingest_reference_snapshot():
     @task
-    def snapshot(table: str, **ctx):
-        snap = ctx["ds"]
+    def snapshot_date(**ctx):
+        with engine().connect() as c:
+            day = c.execute(text("SELECT DATE(virtual_ts) FROM sim_state WHERE id = 1")).scalar()
+        return day.isoformat() if day else ctx["ds"]
+
+    @task
+    def snapshot(table: str, snap: str):
         return land(
             table,
             f"SELECT * FROM {table}",
@@ -37,7 +49,7 @@ def ingest_reference_snapshot():
             chunksize=CHUNK,
         )
 
-    snapshot.expand(table=list(REF))
+    snapshot.partial(snap=snapshot_date()).expand(table=list(REF))
 
 
 ingest_reference_snapshot()
