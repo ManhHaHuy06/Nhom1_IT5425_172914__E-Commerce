@@ -23,7 +23,7 @@ CREATE OR REPLACE TABLE olist_gold.report_period__new (
     label_py                    String,
     market_growth               Nullable(Float64),
     category_share_median       Nullable(Float64),
-    state_penetration_median    Nullable(Float64),
+    state_orders_median         Nullable(Float64),
     state_growth_median         Nullable(Float64),
     built_at                    DateTime64(6)
 ) ENGINE = MergeTree
@@ -119,7 +119,6 @@ CREATE OR REPLACE TABLE olist_gold.dim_state__new (
     state                       String,
     region                      LowCardinality(String),
     region_order                Int32,
-    population_2018             Nullable(Int64),
     in_matrix                   LowCardinality(String),
     quadrant                    LowCardinality(String),
     quadrant_order              Int32

@@ -70,7 +70,7 @@ Quy ước: **[PBI]** = cột có visual/measure đang dùng; **[sort]** = cột
 | `label_cy`, `label_py` | STRING | `01–08/2018`, `01–08/2017` |
 | `market_growth` | DOUBLE | tăng trưởng GMV sản phẩm toàn sàn, kỳ này so cùng kỳ (ngưỡng trục Y ma trận ngành) |
 | `category_share_median` | DOUBLE | trung vị tỷ trọng ngành trong ma trận (ngưỡng trục X) |
-| `state_penetration_median`, `state_growth_median` | DOUBLE | ngưỡng ma trận cơ hội bang |
+| `state_orders_median`, `state_growth_median` | DOUBLE | ngưỡng ma trận cơ hội bang: trung vị số đơn hợp lệ kỳ này (trục X, quy mô) và trung vị tăng trưởng GMV YoY (trục Y) của các bang trong ma trận |
 | `built_at` | TIMESTAMP | thời điểm build |
 
 Tính đầu tiên trong bước Gold; các bảng sau đọc lại bảng này.
@@ -93,10 +93,9 @@ Liên tục từ ngày đặt đơn nhỏ nhất tới lớn nhất (sinh từ `
 | Cột | Kiểu | Quy tắc |
 |---|---|---|
 | `state` [PBI] | STRING | 27 bang |
-| `region` [PBI], `region_order` [PBI] | STRING, INT | 5 vùng IBGE: Sudeste 1, Sul 2, Nordeste 3, Centro-Oeste 4, Norte 5 |
-| `population_2018` [PBI] | BIGINT | dân số ước tính 2018 (seed tĩnh, §5.2), dùng cho `Penetration per 100k` |
+| `region` [PBI], `region_order` [PBI] | STRING, INT | phân cấp vùng địa lý chuẩn Brazil (27 bang -> 5 vùng): Sudeste 1, Sul 2, Nordeste 3, Centro-Oeste 4, Norte 5 |
 | `in_matrix` [PBI] | STRING | `Có` nếu số đơn hợp lệ của bang trong kỳ cùng kỳ ≥ 100 |
-| `quadrant`, `quadrant_order` | STRING, INT | `Ngôi sao` / `Cơ hội` / `Duy trì` / `Cần xem xét` / `Ngoài ma trận`, cắt theo trung vị thâm nhập (đơn kỳ này / 100k dân) và trung vị tăng trưởng GMV |
+| `quadrant`, `quadrant_order` | STRING, INT | `Thị trường hạt nhân` 1 (đơn ≥ trung vị, tăng ≥ trung vị) / `Cơ hội mở rộng` 2 (đơn < trung vị, tăng ≥ trung vị) / `Trưởng thành / Chững lại` 3 (đơn ≥ trung vị, tăng < trung vị) / `Quy mô nhỏ / Chậm` 4 / `Ngoài ma trận (<100 đơn kỳ gốc)` 5; cắt theo `report_period.state_orders_median` (số đơn hợp lệ kỳ này) và `state_growth_median` (GMV YoY). 100% dữ liệu Olist, không dùng dữ liệu dân số |
 
 `quadrant` hiện không visual nào dùng (scatter đang tô màu theo vùng). Vẫn giữ lại vì trang Khuyến nghị nêu đích danh các nhóm này.
 
@@ -216,7 +215,6 @@ lặp theo từng dòng (TOPN, RANKX, ADDCOLUMNS). Mỗi bảng chỉ đổi bư
 |---|---|
 | `layers/gold/create_gold_tables.sql` | DDL 8 mart phân tích ở §3 và `monthly_forecast` |
 | `layers/gold/config.py` (mới) | ngưỡng: 10% tháng báo cáo, 0,5% tỷ trọng ngành, top 8 / top 12, 30 đơn/người bán, cửa sổ tháng 6–8, 90 ngày mua lại, 100 đơn ma trận bang, mốc của mọi band |
-| `layers/gold/seeds/state_population.csv` (mới) | 27 bang + dân số 2018 (lấy từ `POP_2018_M` trong `build_data.py`) |
 | `layers/gold/build_marts.py` | viết lại: `report_period` → `fact_order_summary` → `fact_item_sales` → `dim_date`, `dim_state`, `dim_category`, `dim_seller`, `dim_customer_profile` → export Parquet |
 | `layers/clickhouse/init_gold.sql`, `load_gold.sql` | bảng + view ở §4 |
 
@@ -247,7 +245,7 @@ Khi đổi nguồn xong, xoá các bảng này khỏi model cùng measure phụ 
 
 ## 7. Trạng thái triển khai (2026-11-14)
 
-- Đã có: `layers/gold/{config.py, seeds/state_population.csv, create_gold_tables.sql, build_marts.py}`,
+- Đã có: `layers/gold/{config.py, create_gold_tables.sql, build_marts.py}`,
   `layers/clickhouse/{init_gold.sql, load_gold.sql}`; stage `clickhouse` của `run_lakehouse.bat` chạy `init_gold.sql`
   (CREATE OR REPLACE bảng tạm `<t>__new`) trước rồi mới nạp lại dữ liệu và EXCHANGE sang bảng phục vụ.
 - 3 mart mẫu cũ bị `DROP` ở cả Iceberg (stage `ddl`) và ClickHouse.

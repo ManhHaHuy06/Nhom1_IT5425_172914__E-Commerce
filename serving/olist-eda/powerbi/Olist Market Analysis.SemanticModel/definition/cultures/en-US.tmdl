@@ -2449,122 +2449,6 @@ cultureInfo en-US
 			        }
 			      ]
 			    },
-			    "order_summary.penetration_per_100k": {
-			      "Definition": {
-			        "Binding": {
-			          "ConceptualEntity": "order_summary",
-			          "ConceptualProperty": "Penetration per 100k"
-			        }
-			      },
-			      "State": "Generated",
-			      "Terms": [
-			        {
-			          "penetration per 100k": {
-			            "State": "Generated"
-			          }
-			        },
-			        {
-			          "diffusion per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.508
-			          }
-			        },
-			        {
-			          "infiltration per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.508
-			          }
-			        },
-			        {
-			          "saturation per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.508
-			          }
-			        },
-			        {
-			          "dispersion per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.508
-			          }
-			        },
-			        {
-			          "dissemination per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.508
-			          }
-			        },
-			        {
-			          "permeation per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.508
-			          }
-			        },
-			        {
-			          "perception per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.482
-			          }
-			        },
-			        {
-			          "astuteness per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.482
-			          }
-			        },
-			        {
-			          "discernment per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.482
-			          }
-			        },
-			        {
-			          "comprehension per 100k": {
-			            "Type": "Noun",
-			            "State": "Suggested",
-			            "Source": {
-			              "Agent": "Thesaurus"
-			            },
-			            "Weight": 0.482
-			          }
-			        }
-			      ]
-			    },
 			    "order_summary.GMV_YoY__kỳ_này": {
 			      "Definition": {
 			        "Binding": {
@@ -3641,29 +3525,6 @@ cultureInfo en-US
 			              "Agent": "Thesaurus"
 			            },
 			            "Weight": 0.5
-			          }
-			        }
-			      ]
-			    },
-			    "dim_state.population_2018": {
-			      "Definition": {
-			        "Binding": {
-			          "ConceptualEntity": "dim_state",
-			          "ConceptualProperty": "population_2018"
-			        }
-			      },
-			      "State": "Generated",
-			      "Terms": [
-			        {
-			          "population 2018": {
-			            "State": "Generated"
-			          }
-			        },
-			        {
-			          "population_2018": {
-			            "Type": "Noun",
-			            "State": "Generated",
-			            "Weight": 0.99
 			          }
 			        }
 			      ]
@@ -41711,39 +41572,6 @@ cultureInfo en-US
 			        }
 			      ]
 			    },
-			    "dim_state_has_population_2018": {
-			      "Binding": {
-			        "ConceptualEntity": "dim_state"
-			      },
-			      "State": "Generated",
-			      "Roles": {
-			        "dim_state": {
-			          "Target": {
-			            "Entity": "dim_state"
-			          }
-			        },
-			        "dim_state.population_2018": {
-			          "Target": {
-			            "Entity": "dim_state.population_2018"
-			          }
-			        }
-			      },
-			      "Phrasings": [
-			        {
-			          "Attribute": {
-			            "Subject": {
-			              "Role": "dim_state"
-			            },
-			            "Object": {
-			              "Role": "dim_state.population_2018"
-			            }
-			          },
-			          "State": "Generated",
-			          "Weight": 0.99,
-			          "ID": "dim_states_have_population_2018"
-			        }
-			      ]
-			    },
 			    "dim_state_has_region": {
 			      "Binding": {
 			        "ConceptualEntity": "dim_state"
@@ -42236,72 +42064,6 @@ cultureInfo en-US
 			          "State": "Generated",
 			          "Weight": 0.99,
 			          "ID": "order_summaries_have_GMV_YoY__kỳ_này"
-			        }
-			      ]
-			    },
-			    "order_summary_has_penetration_per_100k": {
-			      "Binding": {
-			        "ConceptualEntity": "order_summary"
-			      },
-			      "State": "Generated",
-			      "Roles": {
-			        "order_summary": {
-			          "Target": {
-			            "Entity": "order_summary"
-			          }
-			        },
-			        "order_summary.penetration_per_100k": {
-			          "Target": {
-			            "Entity": "order_summary.penetration_per_100k"
-			          }
-			        }
-			      },
-			      "Phrasings": [
-			        {
-			          "Attribute": {
-			            "Subject": {
-			              "Role": "order_summary"
-			            },
-			            "Object": {
-			              "Role": "order_summary.penetration_per_100k"
-			            }
-			          },
-			          "State": "Generated",
-			          "Weight": 0.99,
-			          "ID": "order_summaries_have_penetration_per_100k"
-			        }
-			      ]
-			    },
-			    "dim_state_has_order_summary_penetration_per_100k": {
-			      "Binding": {
-			        "ConceptualEntity": "dim_state"
-			      },
-			      "State": "Generated",
-			      "Roles": {
-			        "dim_state": {
-			          "Target": {
-			            "Entity": "dim_state"
-			          }
-			        },
-			        "order_summary.penetration_per_100k": {
-			          "Target": {
-			            "Entity": "order_summary.penetration_per_100k"
-			          }
-			        }
-			      },
-			      "Phrasings": [
-			        {
-			          "Attribute": {
-			            "Subject": {
-			              "Role": "dim_state"
-			            },
-			            "Object": {
-			              "Role": "order_summary.penetration_per_100k"
-			            }
-			          },
-			          "State": "Generated",
-			          "Weight": 0.99,
-			          "ID": "dim_states_have_penetration_per_100k"
 			        }
 			      ]
 			    },

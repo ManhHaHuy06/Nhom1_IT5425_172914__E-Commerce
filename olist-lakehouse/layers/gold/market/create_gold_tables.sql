@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS iceberg.gold.report_period (
     label_py                    STRING,
     market_growth               DOUBLE,
     category_share_median       DOUBLE,
-    state_penetration_median    DOUBLE,
+    state_orders_median         DOUBLE,
     state_growth_median         DOUBLE,
     built_at                    TIMESTAMP
 ) USING iceberg
@@ -119,7 +119,6 @@ CREATE TABLE IF NOT EXISTS iceberg.gold.dim_state (
     state                       STRING,
     region                      STRING,
     region_order                INT,
-    population_2018             BIGINT,
     in_matrix                   STRING,
     quadrant                    STRING,
     quadrant_order              INT

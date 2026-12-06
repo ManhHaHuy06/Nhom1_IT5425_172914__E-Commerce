@@ -120,10 +120,22 @@ table order_summary
 		displayFolder: Thị trường
 		lineageTag: 03465ccc-22cd-4788-86c1-70115a2d3175
 
-	measure 'Penetration per 100k' = DIVIDE ( [Valid Orders (Kỳ này)], SUM ( dim_state[population_2018] ) ) * 100000
-		formatString: 0.0
+	measure 'State Matrix Orders (Kỳ này)' =
+			// trục X ma trận cơ hội bang (quy mô): số đơn hợp lệ kỳ này, chỉ tính bang trong ma trận (>= 100 đơn hợp lệ kỳ gốc PY, dim_state[in_matrix] = "Có")
+			CALCULATE ( [Valid Orders (Kỳ này)], KEEPFILTERS ( dim_state[in_matrix] = "Có" ) )
+		formatString: #,0
 		displayFolder: Thị trường
-		lineageTag: 227a5b4b-637d-48d4-9159-f1c1b68e0ae1
+		lineageTag: d7d3346b-8586-4120-8a3a-a37628247a59
+
+	measure 'State Matrix Orders Median' =
+			// trung vị trục X (khớp report_period.state_orders_median của Gold khi không lọc): trung vị số đơn hợp lệ kỳ này của các bang trong ma trận
+			MEDIANX (
+			    CALCULATETABLE ( VALUES ( dim_state[state] ), ALLSELECTED ( dim_state ), dim_state[in_matrix] = "Có" ),
+			    [State Matrix Orders (Kỳ này)]
+			)
+		formatString: #,0
+		displayFolder: Thị trường
+		lineageTag: d032b659-879e-4853-b0b8-f784f66a4c86
 
 	measure 'Item GMV' = SUM ( item_flow[item_gmv] )
 		formatString: \R\$ #,0

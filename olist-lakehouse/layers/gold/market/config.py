@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-import csv
-from pathlib import Path
-
-SEEDS_DIR = Path(__file__).resolve().parent / "seeds"
-
 # ---------- Kỳ báo cáo ----------
 # Tháng báo cáo = tháng mới nhất có số đơn hợp lệ >= 10% tháng cao nhất (bỏ tháng dữ liệu còn dở dang),
 # giống cột dim_date[Report Key] trong model Power BI.
 REPORT_MONTH_MIN_SHARE = 0.10
 
-# ---------- Vùng kinh tế (IBGE) ----------
+# ---------- Phân cấp vùng địa lý chuẩn Brazil (27 bang -> 5 vùng) ----------
 REGION_ORDER = ["Sudeste", "Sul", "Nordeste", "Centro-Oeste", "Norte"]
 REGION_STATES = {
     "Sudeste": ["ES", "MG", "RJ", "SP"],
@@ -35,7 +30,8 @@ TOP_CATEGORY_N = 8           # số ngành riêng trong category_group, còn l�
 TOP_FLOW_CATEGORY_N = 12     # is_top12_category của item_flow
 
 # ---------- Bang (geo.ipynb) ----------
-STATE_MATRIX_MIN_PY_ORDERS = 100  # bang cần >= 100 đơn ở kỳ cùng kỳ năm trước để vào ma trận cơ hội
+STATE_MATRIX_MIN_PY_ORDERS = 100  # bang cần >= 100 đơn hợp lệ ở kỳ gốc (cùng kỳ năm trước) để vào ma trận cơ hội
+# Ma trận cơ hội bang = Quy mô (số đơn hợp lệ kỳ này) × Tăng trưởng GMV YoY, cắt theo 2 trung vị (chỉ dữ liệu Olist).
 
 # ---------- Người bán (seller.ipynb) ----------
 SELLER_MIN_ORDERS = 30                   # tối thiểu để xếp tầng điểm review
@@ -77,8 +73,3 @@ RFM_SEGMENTS = [
 ]
 RFM_OTHER_SEGMENT = "Đã rời bỏ"
 
-
-def state_population() -> list[tuple[str, int]]:
-    """Dân số ước tính 2018 theo bang (seed tĩnh, IBGE, làm tròn)."""
-    with open(SEEDS_DIR / "state_population.csv", encoding="utf-8") as handle:
-        return [(row["state"], int(row["population_2018"])) for row in csv.DictReader(handle)]

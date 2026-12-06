@@ -87,7 +87,7 @@ refactor_project/
 │   │   ├── silver/quarantine.py            # build_rejects() + partition-scoped overwrite into iceberg.quarantine.silver_rejected_records
 │   │   ├── silver/entities.py              # build_entities(): geolocation, categories, customers, sellers, products
 │   │   ├── silver/transactions.py          # build_transactions(): orders, order_items, order_payments, order_reviews + DQ quarantine
-│   │   ├── gold/market/                    # iceberg.gold.* (8 Kimball marts for serving/olist-eda): create_gold_tables.sql, config.py, build_marts.py, seeds/
+│   │   ├── gold/market/                    # iceberg.gold.* (8 Kimball marts for serving/olist-eda): create_gold_tables.sql, config.py, build_marts.py
 │   │   ├── gold/seller/                    # iceberg.gold_seller.* (27 marts for serving/seller-dashboard): create_gold_tables.sql, build_marts.py
 │   │   ├── clickhouse/market/              # init_market.sql + load_market.sql -> olist_gold (8 MergeTree + 9 views, __new -> EXCHANGE)
 │   │   └── clickhouse/seller/              # init_seller.sql + load_seller.sql -> olist_gold_seller (27 MergeTree, __new -> EXCHANGE)

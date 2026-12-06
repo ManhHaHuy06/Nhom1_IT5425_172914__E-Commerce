@@ -342,15 +342,6 @@ table dim_state
 
 		annotation SummarizationSetBy = Automatic
 
-	column population_2018
-		dataType: int64
-		formatString: #,0
-		lineageTag: 1ae22727-c8d7-4538-8123-b1dba3ed4bae
-		summarizeBy: sum
-		sourceColumn: population_2018
-
-		annotation SummarizationSetBy = Automatic
-
 	column in_matrix
 		dataType: string
 		lineageTag: 6d6778d6-295c-4c28-b81c-30bb656bb5d5
@@ -436,7 +427,7 @@ table dim_state
 		source =
 				let
 					Source = GoldTable("dim_state"),
-					Typed = Table.TransformColumnTypes(Source, {{"state", type text}, {"region", type text}, {"region_order", Int64.Type}, {"population_2018", Int64.Type}, {"in_matrix", type text}, {"quadrant", type text}, {"quadrant_order", Int64.Type}}, "en-US")
+					Typed = Table.TransformColumnTypes(Source, {{"state", type text}, {"region", type text}, {"region_order", Int64.Type}, {"in_matrix", type text}, {"quadrant", type text}, {"quadrant_order", Int64.Type}}, "en-US")
 				in
 					Typed
 

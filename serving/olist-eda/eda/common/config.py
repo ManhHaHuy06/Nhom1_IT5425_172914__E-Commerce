@@ -27,7 +27,6 @@ GOLD = _load_gold_config()   # vd. GOLD.ORDER_VALUE_BANDS, GOLD.REPURCHASE_WINDO
 LOST_STATUSES = GOLD.INVALID_ORDER_STATUSES         # đơn mất; đơn hợp lệ = không mất và có ≥ 1 dòng sản phẩm
 REPORT_MONTH_MIN_SHARE = GOLD.REPORT_MONTH_MIN_SHARE  # tháng báo cáo = tháng mới nhất có số đơn hợp lệ ≥ 10% tháng cao nhất
 MIN_SELLER_ORDERS = GOLD.SELLER_MIN_ORDERS          # người bán đủ đơn để đánh giá chất lượng (05_seller §5–§6)
-STATE_POPULATION_2018 = dict(GOLD.state_population())   # dân số ước tính 2018 theo bang (người), seed của Gold
 # Ngành của 1 dòng sản phẩm: tên tiếng Anh, thiếu thì tên gốc, thiếu cả hai thì 'unknown' (cần alias p = dim_product, cat = dim_category).
 # Ngành chính của 1 đơn (04_customer) chỉ dùng tên tiếng Anh, giống `main_category` của Gold.
 CATEGORY_SQL = "coalesce(cat.product_category_name_english, p.product_category_name, 'unknown')"
@@ -38,7 +37,7 @@ C_ORANGE, C_YELLOW, C_MUTED_TEXT = "#F97316", "#FACC15", "#4B5563"
 SEQ_BLUES = ["#DBEAFE", "#93C5FD", "#3B82F6", "#1D4ED8", "#1E3A8A"]      # dữ liệu có thứ bậc (nhạt → đậm)
 CATEGORY_COLORS = ["#2563EB", "#F97316", "#16A34A", "#DC2626", "#A855F7", "#0891B2", "#F59E0B", "#DB2777"]
 
-# ---------- 5 vùng kinh tế Brazil (IBGE): thứ tự (từ Gold) và màu dùng chung ----------
+# ---------- Phân cấp vùng địa lý chuẩn Brazil (27 bang -> 5 vùng): thứ tự (từ Gold) và màu dùng chung ----------
 REGIONS = list(GOLD.REGION_ORDER)
 REGION_OF = {state: region for state, region, _ in GOLD.REGION_ROWS}
 REGION_COLORS = {"Sudeste": "#2563EB", "Sul": "#16A34A", "Nordeste": C_ORANGE,

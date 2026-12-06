@@ -27,8 +27,9 @@
                 }
               },
               "queryRef": "dim_state.state",
-              "nativeQueryRef": "state",
-              "active": true
+              "nativeQueryRef": "Bang",
+              "active": true,
+              "displayName": "Bang"
             }
           ]
         },
@@ -46,7 +47,8 @@
                 }
               },
               "queryRef": "dim_state.region",
-              "nativeQueryRef": "region"
+              "nativeQueryRef": "Vùng",
+              "displayName": "Vùng"
             }
           ]
         },
@@ -64,7 +66,8 @@
                 }
               },
               "queryRef": "order_summary.GMV (Kỳ này)",
-              "nativeQueryRef": "GMV kỳ này"
+              "nativeQueryRef": "GMV",
+              "displayName": "GMV"
             }
           ]
         },
@@ -78,11 +81,12 @@
                       "Entity": "order_summary"
                     }
                   },
-                  "Property": "Penetration per 100k"
+                  "Property": "State Matrix Orders (Kỳ này)"
                 }
               },
-              "queryRef": "order_summary.Penetration per 100k",
-              "nativeQueryRef": "Penetration per 100k",
+              "queryRef": "order_summary.State Matrix Orders (Kỳ này)",
+              "nativeQueryRef": "Số đơn hợp lệ",
+              "displayName": "Số đơn hợp lệ",
               "active": true
             }
           ]
@@ -101,7 +105,27 @@
                 }
               },
               "queryRef": "order_summary.GMV YoY % (Kỳ này)",
-              "nativeQueryRef": "GMV YoY %"
+              "nativeQueryRef": "Tăng trưởng GMV YoY (%)",
+              "displayName": "Tăng trưởng GMV YoY (%)"
+            }
+          ]
+        },
+        "Tooltips": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "dim_state"
+                    }
+                  },
+                  "Property": "state_name"
+                }
+              },
+              "queryRef": "dim_state.state_name",
+              "nativeQueryRef": "Tên bang",
+              "displayName": "Tên bang"
             }
           ]
         }
@@ -121,7 +145,7 @@
             "titleText": {
               "expr": {
                 "Literal": {
-                  "Value": "'Số đơn bình quân trên mỗi100.000 người dân (thang log)'"
+                  "Value": "'Số đơn hợp lệ (thang log)'"
                 }
               }
             },
@@ -148,7 +172,7 @@
             "titleText": {
               "expr": {
                 "Literal": {
-                  "Value": "'Tăng trưởng doanh thu YoY'"
+                  "Value": "'Tăng trưởng doanh thu YoY (%)'"
                 }
               }
             }
@@ -181,7 +205,7 @@
             "displayName": {
               "expr": {
                 "Literal": {
-                  "Value": "'Median line 1'"
+                  "Value": "'Trung vị số đơn hợp lệ'"
                 }
               }
             },
@@ -190,7 +214,7 @@
                 "Aggregation": {
                   "Expression": {
                     "SelectRef": {
-                      "ExpressionName": "order_summary.Penetration per 100k"
+                      "ExpressionName": "order_summary.State Matrix Orders (Kỳ này)"
                     }
                   },
                   "Function": 6
@@ -199,7 +223,7 @@
             }
           },
           "selector": {
-            "metadata": "order_summary.Penetration per 100k",
+            "metadata": "order_summary.State Matrix Orders (Kỳ này)",
             "id": "1"
           }
         },
@@ -215,7 +239,7 @@
             "displayName": {
               "expr": {
                 "Literal": {
-                  "Value": "'Median line 2'"
+                  "Value": "'Trung vị tăng trưởng GMV YoY'"
                 }
               }
             },
@@ -253,7 +277,7 @@
             "text": {
               "expr": {
                 "Literal": {
-                  "Value": "'Ma trận cơ hội: Thâm nhập và tăng trưởng'"
+                  "Value": "'Ma trận cơ hội: Quy mô và tăng trưởng'"
                 }
               }
             },

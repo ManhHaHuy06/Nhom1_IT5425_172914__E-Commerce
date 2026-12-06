@@ -270,15 +270,13 @@ def build_report_period(orders: DataFrame, items: DataFrame) -> tuple[dict, Data
         F.sum(flag(is_py)).alias("ord_py"),
         F.sum(flag(is_cy)).alias("ord_cy"),
     )
-    pop = orders.sparkSession.createDataFrame(C.state_population(), "state STRING, population_2018 BIGINT")
+    # Ma trận cơ hội bang: trục X = quy mô (số đơn hợp lệ kỳ này), trục Y = tăng trưởng GMV YoY (100% dữ liệu Olist)
     st = (
-        region_map(orders.sparkSession).join(pop, "state", "left").join(st, "state", "left")
+        region_map(orders.sparkSession).join(st, "state", "left")
         .withColumn("growth", F.when(F.col("rev_py") > 0, F.col("rev_cy") / F.col("rev_py") - 1))
-        .withColumn("penetration", F.when(F.col("population_2018") > 0,
-                                          F.col("ord_cy") / (F.col("population_2018") / 1e5)))
         .withColumn("in_matrix", F.coalesce(F.col("ord_py") >= C.STATE_MATRIX_MIN_PY_ORDERS, F.lit(False)))
     ).cache()
-    period["state_penetration_median"] = median(st.filter("in_matrix"), "penetration")
+    period["state_orders_median"] = median(st.filter("in_matrix"), "ord_cy")
     period["state_growth_median"] = median(st.filter("in_matrix"), "growth")
     return period, cat, st
 
@@ -286,11 +284,11 @@ def build_report_period(orders: DataFrame, items: DataFrame) -> tuple[dict, Data
 def report_period_frame(spark: SparkSession, period: dict) -> DataFrame:
     cols = ["report_year", "report_month", "cy_start", "cy_end", "py_start", "py_end", "trend_start",
             "label_cy", "label_py", "market_growth", "category_share_median",
-            "state_penetration_median", "state_growth_median"]
+            "state_orders_median", "state_growth_median"]
     row = [period[c] for c in cols] + [datetime.utcnow()]
     schema = ("report_year INT, report_month INT, cy_start DATE, cy_end DATE, py_start DATE, py_end DATE, "
               "trend_start DATE, label_cy STRING, label_py STRING, market_growth DOUBLE, "
-              "category_share_median DOUBLE, state_penetration_median DOUBLE, state_growth_median DOUBLE, "
+              "category_share_median DOUBLE, state_orders_median DOUBLE, state_growth_median DOUBLE, "
               "built_at TIMESTAMP")
     return spark.createDataFrame([row], schema)
 
@@ -312,17 +310,18 @@ def build_dim_date(orders: DataFrame) -> DataFrame:
 
 
 def build_dim_state(st: DataFrame, period: dict) -> DataFrame:
-    mx, my = period["state_penetration_median"], period["state_growth_median"]
+    # 4 góc phần tư theo (trung vị số đơn hợp lệ kỳ này, trung vị tăng trưởng GMV YoY) của các bang trong ma trận
+    mx, my = period["state_orders_median"], period["state_growth_median"]
     if mx is None or my is None:
         quadrant, order = F.lit("Ngoài ma trận"), F.lit(5)
     else:
-        low_pen, grow = F.col("penetration") < mx, F.col("growth") >= my
+        big, grow = F.coalesce(F.col("ord_cy"), F.lit(0)) >= mx, F.col("growth") >= my
         quadrant = (F.when(~F.col("in_matrix"), "Ngoài ma trận (<100 đơn kỳ gốc)")
-                    .when(low_pen & grow, "Cơ hội").when(~low_pen & grow, "Ngôi sao")
-                    .when(~low_pen, "Duy trì").otherwise("Cần xem xét"))
-        order = (F.when(~F.col("in_matrix"), 5).when(low_pen & grow, 2).when(~low_pen & grow, 1)
-                 .when(~low_pen, 3).otherwise(4))
-    return st.select("state", "region", "region_order", "population_2018",
+                    .when(big & grow, "Thị trường hạt nhân").when(~big & grow, "Cơ hội mở rộng")
+                    .when(big, "Trưởng thành / Chững lại").otherwise("Quy mô nhỏ / Chậm"))
+        order = (F.when(~F.col("in_matrix"), 5).when(big & grow, 1).when(~big & grow, 2)
+                 .when(big, 3).otherwise(4))
+    return st.select("state", "region", "region_order",
                      yes_no(F.col("in_matrix")).alias("in_matrix"),
                      quadrant.alias("quadrant"), order.alias("quadrant_order"))
 
@@ -509,8 +508,24 @@ def export_table(spark: SparkSession, table: str) -> None:
     print(f"Exported {GOLD}.{table} -> {path}")
 
 
+def migrate_legacy_columns(spark: SparkSession) -> None:
+    """Bảng Gold tạo trước khi bỏ dữ liệu dân số: xóa population_2018, đổi ngưỡng trục X của ma trận bang.
+
+    DDL là CREATE TABLE IF NOT EXISTS nên không tự đổi schema; Iceberg ALTER giữ nguyên vị trí cột còn lại.
+    """
+    dim_state = f"{GOLD}.dim_state"
+    if "population_2018" in spark.table(dim_state).columns:
+        spark.sql(f"ALTER TABLE {dim_state} DROP COLUMN population_2018")
+        print(f"{dim_state}: dropped legacy column population_2018")
+    period = f"{GOLD}.report_period"
+    if "state_penetration_median" in spark.table(period).columns:
+        spark.sql(f"ALTER TABLE {period} RENAME COLUMN state_penetration_median TO state_orders_median")
+        print(f"{period}: renamed state_penetration_median -> state_orders_median")
+
+
 def build_marts(spark: SparkSession) -> None:
     silver = {name: spark.table(f"{SILVER}.{name}") for name in SILVER_TABLES}
+    migrate_legacy_columns(spark)
 
     def materialize(name: str, df: DataFrame) -> DataFrame:
         table = f"{GOLD}.{name}"

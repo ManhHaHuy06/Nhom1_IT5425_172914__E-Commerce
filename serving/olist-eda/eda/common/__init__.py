@@ -23,7 +23,7 @@ TRINO_HOST, TRINO_PORT, TRINO_USER, TRINO_CATALOG, SILVER_SCHEMA, EDA_SCHEMA. C�
 trong `EDA_SCHEMA`, nên chạy lần lượt từng notebook (hoặc đặt EDA_SCHEMA khác nhau nếu chạy song song).
 """
 from .config import (C_ACCENT, C_BAD, C_GOOD, C_GREY, C_MAIN, C_MUTED_TEXT, C_ORANGE, C_YELLOW, CATEGORY_COLORS,
-                     CATEGORY_SQL, GOLD, MIN_SELLER_ORDERS, REGION_COLORS, REGIONS, SEQ_BLUES, STATE_POPULATION_2018,
+                     CATEGORY_SQL, GOLD, MIN_SELLER_ORDERS, REGION_COLORS, REGIONS, SEQ_BLUES,
                      region_colors)
 from .db import gold_period_where, q, reconcile, scalar
 from .period import Kpi, Period, kpi_table
@@ -38,7 +38,7 @@ __all__ = [
     "C_MAIN", "C_BAD", "C_GOOD", "C_GREY", "C_ACCENT", "C_ORANGE", "C_YELLOW", "C_MUTED_TEXT",
     "SEQ_BLUES", "CATEGORY_COLORS", "REGIONS", "REGION_COLORS", "region_colors",
     # quy tắc nghiệp vụ, dữ liệu (connect trả về (con, Period); create_customer_rfm trả về Rfm)
-    "GOLD", "STATE_POPULATION_2018", "MIN_SELLER_ORDERS", "CATEGORY_SQL", "connect", "q", "scalar", "create_item_ps", "create_order_payment", "create_customer_rfm", "SEG_ORDER",
+    "GOLD", "MIN_SELLER_ORDERS", "CATEGORY_SQL", "connect", "q", "scalar", "create_item_ps", "create_order_payment", "create_customer_rfm", "SEG_ORDER",
     "Period", "reconcile", "gold_period_where",
     # SQL / pandas
     "band_sql", "quantile_sql", "median_sql", "band_labels", "ordered", "band_bins", "band_edges", "band_order",
