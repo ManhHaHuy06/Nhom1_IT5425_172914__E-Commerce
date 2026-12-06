@@ -422,6 +422,14 @@ table dim_state
 
 		annotation SummarizationSetBy = Automatic
 
+	column population_2018
+		dataType: string
+		lineageTag: 158dfa27-d1a5-43ff-8774-3068e8b8b0bc
+		summarizeBy: none
+		sourceColumn: population_2018
+
+		annotation SummarizationSetBy = Automatic
+
 	partition dim_state = m
 		mode: import
 		source =
