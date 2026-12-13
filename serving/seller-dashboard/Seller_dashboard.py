@@ -184,8 +184,24 @@ def get_clickhouse_client():
     )
 
 
-@st.cache_data(show_spinner="Đang nạp dữ liệu từ ClickHouse...")
-def load_data():
+# Đặt > 0 (giây) để trang đang mở tự nạp lại khi bảng Gold được tráo (ETL hoặc demo.sh); 0 = tắt.
+AUTO_REFRESH_SECONDS = int(os.getenv("AUTO_REFRESH_SECONDS", "0"))
+
+
+def data_version():
+    """EXCHANGE TABLES đổi UUID đứng sau tên bảng, nên chuỗi này đổi mỗi khi có dữ liệu mới."""
+    if not AUTO_REFRESH_SECONDS:
+        return ""
+    return str(get_clickhouse_client().command(
+        "SELECT cityHash64(groupArray(toString(uuid))) FROM "
+        "(SELECT uuid FROM system.tables WHERE database = {database:String} "
+        "AND NOT endsWith(name, '__new') ORDER BY name)",
+        parameters={"database": CLICKHOUSE_DATABASE},
+    ))
+
+
+@st.cache_data(show_spinner="Đang nạp dữ liệu từ ClickHouse...", max_entries=1)
+def load_data(version):
     client = get_clickhouse_client()
 
     def read_table(table_name, required=True):
@@ -246,7 +262,8 @@ def load_data():
 
 
 try:
-    d, orders, sellers, products, customer_order, reviews = load_data()
+    DATA_VERSION = data_version()
+    d, orders, sellers, products, customer_order, reviews = load_data(DATA_VERSION)
 except Exception as exc:
     st.error(
         "Không thể nạp dữ liệu từ ClickHouse. "
@@ -256,8 +273,8 @@ except Exception as exc:
     st.stop()
 
 
-@st.cache_data(show_spinner=False)
-def load_gold_marts():
+@st.cache_data(show_spinner=False, max_entries=1)
+def load_gold_marts(version):
     """Lấy danh sách bảng Gold hiện có; không tải lại dữ liệu mart không cần thiết."""
     client = get_clickhouse_client()
     result = client.query_df(
@@ -269,7 +286,16 @@ def load_gold_marts():
     return {name: None for name in GOLD_TABLE_NAMES if name in existing}
 
 
-GOLD_MARTS = load_gold_marts()
+GOLD_MARTS = load_gold_marts(DATA_VERSION)
+
+
+@st.fragment(run_every=AUTO_REFRESH_SECONDS or None)
+def watch_new_data():
+    if AUTO_REFRESH_SECONDS and data_version() != DATA_VERSION:
+        st.rerun(scope="app")
+
+
+watch_new_data()
 
 # Chỉ đơn giao thành công được đưa vào mọi phép phân tích kinh doanh.
 # Giữ bản gốc riêng cho biểu đồ trạng thái và tỷ lệ hủy (chỉ số trạng thái).

@@ -17,3 +17,6 @@ __pycache__/
 # Power BI local cache
 **/.pbi/localSettings.json
 **/.pbi/cache.abf
+
+# CSV gốc (demo.sh lấy lại từ lịch sử git)
+hosting_server/Data/*.csv

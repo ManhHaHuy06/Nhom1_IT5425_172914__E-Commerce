@@ -1,0 +1,3 @@
+# demo.sh chạy bằng bash (kể cả Git Bash trên Windows): CRLF làm lỗi $'\r': command not found
+demo.sh text eol=lf
+demo.conf text eol=lf
