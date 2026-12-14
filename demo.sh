@@ -34,7 +34,7 @@ die()  { printf 'LỖI: %s\n' "$*" >&2; exit 1; }
 
 hosting() { (cd "$HOSTING" && docker compose "$@"); }
 lake()    { (cd "$LAKE" && docker compose "$@"); }
-sim()     { hosting --profile sim run --rm -T simulator "$@"; }
+sim()     { hosting --profile sim run --rm -T -e PYTHONWARNINGS=ignore::FutureWarning simulator "$@"; }
 simpy()   { local code="$1"; shift; sim python -c "$code" "$@"; }
 
 # ------------------------------------------------------------------ .env
@@ -542,6 +542,7 @@ cmd_e2e() {
     for dag in $DAGS; do
         run_dag "$dag" "e2e__${d}__${stamp}"
     done
+    forecast "${plan#* }"
     chq "CREATE OR REPLACE TABLE demo_meta.current ENGINE = MergeTree ORDER BY tuple() AS SELECT toUInt8($n) AS i"
     [ "${DEMO_LIVE_DAGS:-0}" != 1 ] || enable_dags
     log "3/3 Xong sau $(( ($(date +%s) - t0) / 60 )) phút"

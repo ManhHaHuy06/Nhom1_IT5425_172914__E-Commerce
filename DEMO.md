@@ -50,18 +50,24 @@ mốc trong `demo.conf`, chụp kết quả, rồi đưa hệ thống về mốc
 - Streamlit: http://localhost:8502 (trang đang mở **tự cập nhật** khi ClickHouse có dữ liệu mới).
 - Airflow: http://localhost:8080.
 
-### Thời gian đo được
-Trên MacBook 8 GB, Docker 6 GB, không chạy app nặng khác; máy khác sẽ khác.
+### Thời gian và số liệu đo được
+Trên MacBook 8 GB, Docker 6 GB, mốc 31/03/2018 → 31/08/2018; máy khác sẽ khác.
 
 | Việc | Thời gian |
 |---|---|
-| `prepare --fresh` với 2 mốc (image đã tải sẵn) | khoảng 25 phút |
-| `e2e` | khoảng 10 phút |
-| `next` | khoảng 8 giây |
-| `reset` | khoảng 45 giây |
+| `prepare --fresh` (image đã có trong cache) | khoảng 36 phút |
+| `e2e` | khoảng 13 phút |
+| `next` | dashboard đổi sau vài giây; lệnh chạy thêm khoảng 2 phút để ghi 171 nghìn sự kiện vào OLTP |
+| `reset` | khoảng 1–1,5 phút |
 
-Lần đầu trên máy mới còn thêm thời gian tải và build image. Số liệu `e2e` tính ra trùng khớp với bản tính sẵn:
-98.059 đơn, 95.105 đã giao, GMV hợp lệ 15.526.006.
+Lần đầu trên máy mới còn thêm thời gian tải và build image.
+
+| Mốc | Đơn hàng | Đã giao | GMV hợp lệ |
+|---|---|---|---|
+| 31/03/2018 (đứng yên) | 66.492 | 60.326 | 10.356.741 |
+| 31/08/2018 (sau khi phát) | 98.039 | 95.048 | 15.526.624 |
+
+`e2e` tính ra đúng các số của mốc 31/08 như bản tính sẵn.
 
 ## 4. Kịch bản demo trước thầy
 
@@ -71,14 +77,15 @@ Lần đầu trên máy mới còn thêm thời gian tải và build image. Số
 
 **Trong buổi demo**
 1. Cho xem dashboard ở mốc đầu.
-2. Chạy `./demo.sh e2e` (khoảng 10 phút). Trên Airflow mở DAG `ingest_oltp_to_landing`, rồi `etl_lakehouse_medallion` (tab Graph).
+2. Chạy `./demo.sh e2e` (khoảng 13 phút). Trên Airflow mở DAG `ingest_oltp_to_landing`, rồi `etl_lakehouse_medallion` (tab Graph).
 3. Trình bày kiến trúc trong lúc các tầng chuyển xanh.
 4. Chạy xong: Streamlit tự cập nhật; Power BI bấm **Refresh**.
 
 **Không đủ thời gian:** dùng `./demo.sh next` thay cho bước 2–3. Khi đó phải nói đúng: dữ liệu được phát thật vào OLTP,
 còn số trên dashboard là kết quả pipeline đã tính trước. Lịch sử chạy xem ở Airflow (run tên `demo__<mốc>__...`).
 
-**Không làm lúc demo:** chạy `reset` khi `e2e` hoặc một DAG đang chạy; trigger tay DAG sau khi đã dùng `next`.
+**Không làm lúc demo:** gập máy hoặc để máy ngủ (lệnh đang chạy sẽ đứng lại, nên cắm sạc); chạy `reset` khi `next`,
+`e2e` hoặc một DAG chưa chạy xong; trigger tay DAG sau khi đã dùng `next`.
 
 ## 5. Cấu hình (`demo.conf`)
 
@@ -91,8 +98,8 @@ còn số trên dashboard là kết quả pipeline đã tính trước. Lịch s
 
 Streamlit chỉ tính **đơn đã giao thành công**, nên đơn mới đặt sát mốc chưa hiện vào doanh thu.
 
-Sau 31/08/2018 bộ Olist gần như hết dữ liệu (thêm khoảng 20 đơn), nên mốc mặc định làm dashboard thay đổi rất ít.
-Muốn thấy rõ: `DEMO_DATES="2018-08-15 2018-08-20 2018-08-31"` rồi `prepare --fresh` (mỗi mốc thêm một lần chạy ETL).
+Mốc mặc định `"2018-03-31 2018-08-31"` phát thêm 5 tháng đơn hàng nên dashboard đổi rõ. Đừng đặt mốc sau 31/08/2018:
+bộ Olist gần như hết dữ liệu từ đó. Đã chạy `prepare` với mốc cũ thì `git pull` rồi `prepare --fresh` lại.
 
 Với `DEMO_LIVE_DAGS=1`, sau `next` các DAG theo lịch sẽ tính lại mốc mới bằng pipeline thật trong vòng khoảng một giờ.
 
